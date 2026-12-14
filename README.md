@@ -1,4 +1,4 @@
-# ATS CV Tailor Engine
+# ATS CV
 
 Aplicación local FastAPI para crear un borrador de CV enfocado en una vacante.
 La interfaz se sirve desde el mismo origen que la API. Ollama redacta el
