@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from lxml.etree import XMLSyntaxError
+from starlette.concurrency import run_in_threadpool
 
 from .ai_engine import (
     LLMProviderError,
@@ -19,7 +20,11 @@ from .ai_engine import (
     build_source_catalog,
 )
 from .generator import build_tailored_result, generate_docx_bytes, generate_pdf_bytes
-from .importer import extract_docx_preview, extract_job_docx_preview
+from .importer import (
+    build_profile_extraction_text,
+    extract_docx_preview,
+    extract_job_docx_preview,
+)
 from .matcher import FastEmbedEmbedder, SemanticMatcher
 from .schemas import (
     BulletReference,
@@ -176,6 +181,7 @@ def create_app(matcher: TailoringEngine | None = None) -> FastAPI:
         version="1.0.0",
         description="Motor local con asistencia de IA para adaptar CVs a vacantes.",
     )
+    profile_extractor: OllamaTailoringEngine | None = None
     if matcher is None:
         provider = os.getenv("CV_AI_PROVIDER", "ollama").strip().casefold()
         if provider == "ollama":
@@ -184,6 +190,7 @@ def create_app(matcher: TailoringEngine | None = None) -> FastAPI:
                 model_name=os.getenv("OLLAMA_MODEL", "gemma3:4b"),
                 timeout_seconds=float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "180")),
             )
+            profile_extractor = active_matcher
         elif provider == "fastembed":
             model_name = os.getenv(
                 "FASTEMBED_MODEL",
@@ -199,6 +206,8 @@ def create_app(matcher: TailoringEngine | None = None) -> FastAPI:
             )
     else:
         active_matcher = matcher
+        if isinstance(active_matcher, OllamaTailoringEngine):
+            profile_extractor = active_matcher
     application.state.matcher = active_matcher
 
     origins = [
@@ -248,6 +257,40 @@ def create_app(matcher: TailoringEngine | None = None) -> FastAPI:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No se pudo leer el documento DOCX. Verifica que no esté dañado.",
             ) from error
+        profile_text = build_profile_extraction_text(preview)
+        if profile_text and profile_extractor is not None:
+            try:
+                suggestion = await run_in_threadpool(
+                    profile_extractor.extract_master_profile,
+                    profile_text,
+                )
+            except LLMProviderError as error:
+                preview.profile_import_error = str(error)
+            else:
+                if any(
+                    (
+                        suggestion.headline,
+                        suggestion.summary,
+                        suggestion.years_of_experience,
+                        suggestion.primary_industry,
+                        suggestion.skills,
+                        suggestion.experiences,
+                        suggestion.education,
+                        suggestion.certifications,
+                        suggestion.projects,
+                        suggestion.languages,
+                    )
+                ):
+                    preview.profile_suggestion = suggestion
+                else:
+                    preview.profile_import_error = (
+                        "Ollama no encontró contenido profesional para rellenar el perfil."
+                    )
+        elif profile_text:
+            preview.profile_import_error = (
+                "La extracción con IA requiere CV_AI_PROVIDER=ollama; "
+                "se aplicó la importación por reglas."
+            )
         return preview
 
     @application.post("/api/job/import", response_model=JobImportPreview)

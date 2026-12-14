@@ -254,6 +254,46 @@ class OllamaEngineTests(unittest.TestCase):
             ["Experiencia en desarrollo de servicios web.", "Python"],
         )
 
+    def test_ollama_extracts_a_structured_master_profile(self) -> None:
+        extracted = {
+            "headline": "Desarrolladora backend",
+            "summary": "Experiencia creando servicios web.",
+            "years_of_experience": 0,
+            "primary_industry": None,
+            "skills": ["Python", "FastAPI"],
+            "experiences": [
+                {
+                    "role": "Desarrolladora backend",
+                    "company": "Empresa Demo",
+                    "bullets": ["Construí APIs con Python."],
+                }
+            ],
+            "education": [],
+            "certifications": [],
+            "projects": [],
+            "languages": [],
+        }
+        captured: dict[str, object] = {}
+        body = json.dumps(
+            {"message": {"content": json.dumps(extracted, ensure_ascii=False)}},
+            ensure_ascii=False,
+        ).encode("utf-8")
+
+        def capture_request(request, *, timeout):
+            captured["payload"] = json.loads(request.data)
+            return BytesIO(body)
+
+        engine = self._engine(extracted, opener=capture_request)
+        profile = engine.extract_master_profile("Experiencia profesional: Python.")
+
+        self.assertEqual(profile.skills, ["Python", "FastAPI"])
+        self.assertEqual(profile.summary, "Experiencia creando servicios web.")
+        self.assertEqual(profile.experiences[0].company, "Empresa Demo")
+        request_payload = captured["payload"]
+        self.assertIn("headline", request_payload["format"]["required"])
+        self.assertIn("summary", request_payload["format"]["required"])
+        self.assertIn("no inventes", request_payload["messages"][0]["content"].casefold())
+
     def test_ollama_rejects_requirements_not_quoted_from_the_job(self) -> None:
         invalid_draft = {
             **self.draft,
@@ -630,6 +670,99 @@ class ApiTests(unittest.TestCase):
                 "projects",
                 "languages",
             },
+        )
+
+    def test_cv_import_uses_ollama_suggestion_without_sending_contact_data(self) -> None:
+        source = Document()
+        source.add_paragraph("NOMBRE APELLIDO")
+        source.add_heading("Contacto", level=1)
+        source.add_paragraph("Correo electrónico: persona@example.com")
+        source.add_paragraph("Teléfono: +52 555 0100")
+        source.add_heading("Perfil profesional", level=1)
+        source.add_paragraph("Desarrolladora con experiencia en servicios web.")
+        document_bytes = BytesIO()
+        source.save(document_bytes)
+
+        extracted = {
+            "headline": "Desarrolladora backend",
+            "summary": "Experiencia creando servicios web.",
+            "years_of_experience": 0,
+            "primary_industry": None,
+            "skills": ["Python"],
+            "experiences": [],
+            "education": [],
+            "certifications": [],
+            "projects": [],
+            "languages": [],
+        }
+        body = json.dumps(
+            {"message": {"content": json.dumps(extracted, ensure_ascii=False)}},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        captured: dict[str, object] = {}
+
+        def capture_request(request, *, timeout):
+            captured["payload"] = json.loads(request.data)
+            return BytesIO(body)
+
+        engine = OllamaTailoringEngine(opener=capture_request)
+        client = TestClient(create_app(engine))
+        response = client.post(
+            "/api/cv/import",
+            content=document_bytes.getvalue(),
+            headers={
+                "Content-Type": (
+                    "application/vnd.openxmlformats-officedocument."
+                    "wordprocessingml.document"
+                )
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        preview = response.json()
+        self.assertEqual(
+            preview["profile_suggestion"]["headline"],
+            "Desarrolladora backend",
+        )
+        self.assertEqual(preview["profile_suggestion"]["skills"], ["Python"])
+        self.assertEqual(preview["contact"][0]["text"], "Correo electrónico: persona@example.com")
+        request_payload = captured["payload"]
+        user_content = request_payload["messages"][1]["content"]
+        self.assertIn("Desarrolladora con experiencia en servicios web.", user_content)
+        self.assertNotIn("NOMBRE APELLIDO", user_content)
+        self.assertNotIn("persona@example.com", user_content)
+        self.assertNotIn("+52 555 0100", user_content)
+
+    def test_cv_import_reports_ollama_failure_and_keeps_rules_preview(self) -> None:
+        source = Document()
+        source.add_heading("Perfil profesional", level=1)
+        source.add_paragraph("Analista con experiencia en soporte técnico.")
+        document_bytes = BytesIO()
+        source.save(document_bytes)
+
+        def fail_to_connect(request, *, timeout):
+            raise URLError("connection refused")
+
+        engine = OllamaTailoringEngine(opener=fail_to_connect)
+        client = TestClient(create_app(engine))
+        response = client.post(
+            "/api/cv/import",
+            content=document_bytes.getvalue(),
+            headers={
+                "Content-Type": (
+                    "application/vnd.openxmlformats-officedocument."
+                    "wordprocessingml.document"
+                )
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        preview = response.json()
+        self.assertIsNone(preview["profile_suggestion"])
+        self.assertIn("Inicia Ollama", preview["profile_import_error"])
+        self.assertEqual(
+            preview["summary"][0]["text"],
+            "Analista con experiencia en soporte técnico.",
         )
 
     def test_job_docx_import_preserves_text_and_detects_title_and_company(self) -> None:

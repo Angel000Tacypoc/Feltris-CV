@@ -26,6 +26,8 @@ class CVImportPreview(StrictModel):
     languages: list[ExtractedLine] = Field(default_factory=list)
     unclassified: list[ExtractedLine] = Field(default_factory=list)
     detected_sections: list[str] = Field(default_factory=list)
+    profile_suggestion: MasterProfile | None = None
+    profile_import_error: str | None = None
 
 
 class JobImportPreview(StrictModel):
@@ -120,6 +122,9 @@ class MasterProfile(StrictModel):
     @classmethod
     def validate_skills(cls, value: list[str]) -> list[str]:
         return [item for item in value if item and item.strip()]
+
+
+CVImportPreview.model_rebuild()
 
 
 class JobDescription(StrictModel):

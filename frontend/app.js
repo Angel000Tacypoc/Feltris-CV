@@ -1330,6 +1330,38 @@ function mapImportedProfile(preview) {
   };
 }
 
+function getProfileSuggestionSections(profile) {
+  if (!profile) return [];
+  const sections = [];
+  if (
+    profile.headline ||
+    profile.summary ||
+    profile.primary_industry ||
+    profile.years_of_experience
+  ) sections.push("summary");
+  if (profile.skills?.length) sections.push("skills");
+  if (profile.experiences?.length) sections.push("experience");
+  if (profile.education?.length) sections.push("education");
+  if (profile.certifications?.length) sections.push("certifications");
+  if (profile.projects?.length) sections.push("projects");
+  if (profile.languages?.length) sections.push("languages");
+  return sections;
+}
+
+function mergeProfileSuggestion(suggestion, fallback) {
+  const profile = { ...fallback };
+  Object.entries(suggestion || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      if (value.length) profile[key] = value;
+    } else if (typeof value === "string") {
+      if (value.trim()) profile[key] = value;
+    } else if (typeof value === "number") {
+      if (value > 0) profile[key] = value;
+    }
+  });
+  return profile;
+}
+
 function normalizeImportedLabel(value) {
   return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
 }
@@ -1466,11 +1498,20 @@ async function importDocx(event) {
     elements.cvImportReview.hidden = unclassified.length === 0;
     elements.cvImportReview.open = unclassified.length > 0;
 
-    const detectedSections = preview.detected_sections || [];
+    const profileSuggestion = preview.profile_suggestion || null;
+    const detectedSections = [...new Set([
+      ...(preview.detected_sections || []),
+      ...getProfileSuggestionSections(profileSuggestion),
+    ])];
     const importedContact = extractImportedContact(preview);
     fillImportedContact(importedContact);
     const profileSections = detectedSections.filter((section) => section !== "contact");
     if (!profileSections.length) {
+      if (preview.profile_import_error) {
+        elements.cvImportState.textContent = preview.profile_import_error;
+        elements.cvImportState.className = "profile-state is-error";
+        return;
+      }
       if (Object.keys(importedContact).length) {
         elements.cvImportState.textContent =
           "Datos de contacto sugeridos en los campos de exportación. Revísalos; el perfil no se modificó.";
@@ -1484,7 +1525,7 @@ async function importDocx(event) {
     }
     const hasExtractedContent = profileSections.some(
       (section) => Array.isArray(preview[section]) && preview[section].length > 0,
-    );
+    ) || getProfileSuggestionSections(profileSuggestion).length > 0;
     if (!hasExtractedContent) {
       elements.cvImportState.textContent =
         "Se encontraron encabezados, pero no contenido para importar. No cambiamos el formulario.";
@@ -1502,11 +1543,23 @@ async function importDocx(event) {
       projects: "proyectos",
       languages: "idiomas",
     };
-    const importedProfile = mapImportedProfile(preview);
+    const fallbackProfile = mapImportedProfile(preview);
+    const importedProfile = mergeProfileSuggestion(profileSuggestion, fallbackProfile);
     if (hasExtractedContent) applyImportedProfile(importedProfile);
-    elements.cvImportState.textContent =
-      `Se detectaron secciones: ${detectedSections.map((section) => labels[section] || section).join(", ")}. Revisa y corrige los campos antes de guardar.`;
-    elements.cvImportState.className = "profile-state is-ready";
+    const sectionList = detectedSections.map((section) => labels[section] || section).join(", ");
+    if (preview.profile_import_error) {
+      elements.cvImportState.textContent =
+        `Ollama no pudo completar la extracción; se cargó el resultado por reglas. ${preview.profile_import_error} Revisa los campos antes de guardar.`;
+      elements.cvImportState.className = "profile-state is-error";
+    } else if (profileSuggestion) {
+      elements.cvImportState.textContent =
+        `Ollama propuso un perfil. Secciones detectadas: ${sectionList}. Revisa y corrige los campos antes de guardar.`;
+      elements.cvImportState.className = "profile-state is-ready";
+    } else {
+      elements.cvImportState.textContent =
+        `Se detectaron secciones: ${sectionList}. Revisa y corrige los campos antes de guardar.`;
+      elements.cvImportState.className = "profile-state is-ready";
+    }
     if (unclassified.length) elements.cvImportReview.open = true;
   } catch (error) {
     elements.cvImportState.textContent = "No se pudo importar el documento DOCX.";

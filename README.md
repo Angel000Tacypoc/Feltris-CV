@@ -70,15 +70,16 @@ elimina estos datos locales.
 Cada proyecto admite varios enlaces HTTP o HTTPS, como GitHub, una demo o un
 perfil profesional. Aparecen como enlaces clicables en las exportaciones.
 
-La importación `.docx` se procesa localmente. Para el CV, reconoce encabezados
-comunes en español e inglés, conserva el contenido de listas y clasifica
-secciones adicionales de competencias y perfil objetivo; el texto que no pueda
-clasificar queda disponible para revisión. Para la vacante, conserva el texto
-completo, mantiene las viñetas, detecta el título y la empresa cuando aparecen
-con etiquetas reconocibles y propone habilidades desde la sección de
+La importación `.docx` se procesa localmente. Con `CV_AI_PROVIDER=ollama`, Ollama
+propone el perfil maestro estructurado a partir del texto profesional extraído;
+los datos de contacto se excluyen del prompt. La importación por reglas queda
+como respaldo si se usa FastEmbed o Ollama no puede generar la propuesta. Revisa
+y corrige el formulario antes de guardar el perfil. Para la vacante, conserva
+el texto completo, mantiene las viñetas, detecta el título y la empresa cuando
+aparecen con etiquetas reconocibles y propone habilidades desde la sección de
 conocimientos técnicos, mostradas una por línea para que puedas revisarlas.
-Revisa los campos antes de guardar el perfil o analizar la vacante. La
-importación no contacta servicios externos; al analizar, el
+Revisa los campos antes de analizar la vacante. La importación no contacta
+servicios externos; al analizar, el
 perfil profesional y la vacante se envían al servicio Ollama configurado. Los
 datos de contacto no se envían al modelo. El límite es 10 MB; archivos `.doc`
 no son compatibles.

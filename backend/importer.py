@@ -258,6 +258,58 @@ def extract_docx_preview(data: bytes) -> CVImportPreview:
     return preview
 
 
+def build_profile_extraction_text(preview: CVImportPreview) -> str:
+    sections: list[tuple[str, list[ExtractedLine]]] = [
+        ("Titular profesional", preview.preamble[1:]),
+        ("Resumen", preview.summary),
+        ("Habilidades", preview.skills),
+        ("Experiencia", preview.experience),
+        ("Educación", preview.education),
+        ("Certificaciones", preview.certifications),
+        ("Proyectos", preview.projects),
+        ("Idiomas", preview.languages),
+    ]
+    lines: list[str] = []
+    for label, section_lines in sections:
+        content = [
+            _professional_line_text(line)
+            for line in section_lines
+            if not _contains_private_contact_data(line.text)
+        ]
+        content = [text for text in content if text]
+        if content:
+            lines.extend((f"{label}:", *content))
+
+    reference_section_present = any(
+        _normalize_heading(line.text) in {"references", "referencias"}
+        for line in preview.unclassified
+    )
+    if not reference_section_present:
+        additional_lines = [
+            _professional_line_text(line)
+            for line in preview.unclassified
+            if not _contains_private_contact_data(line.text)
+        ]
+        additional_lines = [text for text in additional_lines if text]
+        if additional_lines:
+            lines.extend(("Información adicional:", *additional_lines))
+
+    return "\n".join(lines)
+
+
+def _professional_line_text(line: ExtractedLine) -> str:
+    text = line.text.strip()
+    if line.is_bullet and not re.match(r"^\s*(?:[-*•▪]\s+|\d+[.)]\s+)", text):
+        text = f"- {text}"
+    return text
+
+
+def _contains_private_contact_data(text: str) -> bool:
+    return _is_contact_data(text) or bool(
+        re.search(r"\+?\d[\d\s().-]{6,}\d", text)
+    )
+
+
 def extract_job_docx_preview(data: bytes) -> JobImportPreview:
     document = Document(BytesIO(data))
     lines = [
