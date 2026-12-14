@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <meta
+      name="description"
+      content="Adapta tu CV a una vacante con selección transparente y contenido fiel a tu perfil."
+    >
+    <title>Feltris — Adapta tu CV con IA</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Saltar al contenido</a>
+
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Feltris, inicio">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M8 5.5h10.5L24 11v15.5H8V5.5Z" stroke="currentColor" stroke-width="2"/>
+              <path d="M18 5.5V12h6M12 17h8M12 21h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="brand-name">Feltris<span>ATS</span></span>
+        </a>
+
+        <nav class="step-nav" aria-label="Progreso del proceso">
+          <ol>
+            <li class="step-item is-current" data-step="1">
+              <span class="step-number">01</span>
+              <span>Preparar</span>
+            </li>
+            <li class="step-item" data-step="2">
+              <span class="step-number">02</span>
+              <span>Revisar</span>
+            </li>
+            <li class="step-item" data-step="3">
+              <span class="step-number">03</span>
+              <span>Exportar</span>
+            </li>
+          </ol>
+        </nav>
+
+        <div class="connection-area">
+          <span class="connection-dot" id="connection-dot" aria-hidden="true"></span>
+          <span class="connection-label" id="connection-label" role="status">API sin comprobar</span>
+          <button class="icon-button" id="check-api-button" type="button" aria-label="Comprobar conexión con la API" title="Comprobar conexión">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M16.2 8a6.4 6.4 0 0 0-11.7-2L3.2 8M3.2 8V4.8M3.2 8h3.2M3.8 12a6.4 6.4 0 0 0 11.7 2l1.3-2M16.8 12v3.2M16.8 12h-3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <details class="api-settings">
+            <summary>API</summary>
+            <div class="api-settings-popover">
+              <label for="api-base-url">URL base del backend</label>
+              <input id="api-base-url" type="url" value="http://localhost:8000" spellcheck="false">
+              <p>La URL se guarda solo en este navegador.</p>
+            </div>
+          </details>
+        </div>
+      </header>
+
+      <main id="main-content">
+        <section class="hero" aria-labelledby="page-title">
+          <div class="hero-copy">
+            <p class="eyebrow"><span class="eyebrow-line"></span> TU ESPACIO DE TRABAJO ATS</p>
+            <h1 id="page-title">Tu experiencia,<br><span>en el orden correcto.</span></h1>
+            <p class="hero-description">
+              Compara una vacante con tu perfil maestro. Tú decides qué logros incluir;
+              el contenido siempre permanece fiel a tu historia.
+            </p>
+          </div>
+          <aside class="privacy-note" aria-label="Privacidad y veracidad">
+            <span class="privacy-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M12 3 19 6v5c0 4.7-3 8-7 10-4-2-7-5.3-7-10V6l7-3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                <path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span>
+              <strong>Tu perfil es la fuente</strong>
+              <span>No inventamos ni reescribimos tus logros.</span>
+            </span>
+          </aside>
+        </section>
+
+        <form id="analysis-form">
+        <section class="workspace-grid" aria-label="Preparar perfil y vacante">
+          <article class="card profile-card" aria-labelledby="profile-title">
+            <div class="card-heading">
+              <span class="card-index">01</span>
+              <div>
+                <p class="eyebrow">TU HISTORIAL PROFESIONAL</p>
+                <h2 id="profile-title">Tu perfil maestro</h2>
+              </div>
+              <span class="file-type">PRIVADO</span>
+            </div>
+
+            <p class="card-description">
+              Completa el formulario una vez. Tu perfil se guarda en este navegador.
+            </p>
+
+            <label class="upload-zone cv-import-zone" for="cv-docx-file">
+              <span class="upload-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <path d="M5 3.5h9l5 5v12H5v-17Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                  <path d="M14 3.5v5h5M8 13h8M8 16.5h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <span class="upload-copy">
+                <strong>Prellenar desde un CV .docx</strong>
+                <span>Se procesa localmente; revisa el formulario y el texto sin clasificar antes de guardar.</span>
+              </span>
+              <span class="upload-action">Elegir archivo</span>
+              <input id="cv-docx-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+            </label>
+            <p class="profile-state" id="cv-import-state" role="status">También puedes llenar el formulario manualmente.</p>
+            <details class="import-review" id="cv-import-review" hidden>
+              <summary>Ver texto que no se pudo clasificar</summary>
+              <pre id="cv-import-unclassified"></pre>
+            </details>
+
+            <div class="field-row">
+              <div class="field-group">
+                <label for="profile-headline">Titular profesional</label>
+                <input id="profile-headline" type="text" maxlength="180" placeholder="Ej. Analista de datos">
+              </div>
+              <div class="field-group">
+                <label for="profile-years">Años de experiencia <span class="optional">(opcional)</span></label>
+                <input id="profile-years" type="number" min="0" max="80" step="0.5" placeholder="Ej. 5">
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="profile-summary">Resumen profesional</label>
+              <textarea id="profile-summary" rows="3" maxlength="2000" placeholder="Pega o escribe tu resumen existente. No lo reescribiremos."></textarea>
+            </div>
+            <div class="field-group profile-skills-field">
+              <label for="profile-industry">Industria principal <span class="optional">(opcional)</span></label>
+              <input id="profile-industry" type="text" maxlength="120" placeholder="Ej. Tecnología">
+            </div>
+            <div class="field-group profile-skills-field">
+              <label for="profile-skills">Habilidades</label>
+              <input id="profile-skills" type="text" placeholder="Python, SQL, análisis de datos">
+              <span class="field-hint">Sepáralas con comas.</span>
+            </div>
+
+            <section class="profile-section" aria-labelledby="certifications-heading">
+              <div class="profile-section-heading">
+                <div>
+                  <h3 id="certifications-heading">Certificaciones</h3>
+                  <p>Incluye solo certificaciones obtenidas.</p>
+                </div>
+                <button class="button button-secondary add-entry-button" id="add-certification" type="button">+ Añadir</button>
+              </div>
+              <div class="entry-list" id="certifications-list"></div>
+            </section>
+
+            <section class="profile-section" aria-labelledby="experiences-heading">
+              <div class="profile-section-heading">
+                <div>
+                  <h3 id="experiences-heading">Experiencia</h3>
+                  <p>Puedes agregar varios puestos; incluye solo datos reales.</p>
+                </div>
+                <button class="button button-secondary add-entry-button" id="add-experience" type="button">+ Añadir</button>
+              </div>
+              <div class="entry-list" id="experiences-list"></div>
+            </section>
+
+            <section class="profile-section" aria-labelledby="education-heading">
+              <div class="profile-section-heading">
+                <div>
+                  <h3 id="education-heading">Educación</h3>
+                  <p>Estudios, institución y fechas si las conoces.</p>
+                </div>
+                <button class="button button-secondary add-entry-button" id="add-education" type="button">+ Añadir</button>
+              </div>
+              <div class="entry-list" id="education-list"></div>
+            </section>
+
+            <section class="profile-section" aria-labelledby="projects-heading">
+              <div class="profile-section-heading">
+                <div>
+                  <h3 id="projects-heading">Proyectos</h3>
+                  <p>Proyectos profesionales o personales relevantes.</p>
+                </div>
+                <button class="button button-secondary add-entry-button" id="add-project" type="button">+ Añadir</button>
+              </div>
+              <div class="entry-list" id="projects-list"></div>
+            </section>
+
+            <section class="profile-section" aria-labelledby="languages-heading">
+              <div class="profile-section-heading">
+                <div>
+                  <h3 id="languages-heading">Idiomas</h3>
+                  <p>Indica el nivel que ya tienes documentado.</p>
+                </div>
+                <button class="button button-secondary add-entry-button" id="add-language" type="button">+ Añadir</button>
+              </div>
+              <div class="entry-list" id="languages-list"></div>
+            </section>
+
+            <div class="profile-actions">
+              <button class="button button-primary" id="save-profile-button" type="button">Guardar perfil</button>
+              <button class="button button-quiet" id="clear-profile-button" type="button">Borrar perfil guardado</button>
+            </div>
+            <p class="profile-state" id="profile-state" role="status">Aún no has guardado un perfil.</p>
+
+            <details class="json-details">
+              <summary>Importar o exportar perfil JSON (opcional)</summary>
+              <label class="upload-zone compact-upload" for="profile-file">
+                <span class="upload-copy">
+                  <strong>Importar un archivo .json</strong>
+                  <span>El contenido se cargará en el formulario para revisarlo.</span>
+                </span>
+                <span class="upload-action">Elegir archivo</span>
+                <input id="profile-file" type="file" accept=".json,application/json">
+              </label>
+              <label class="visually-hidden" for="profile-json">Contenido JSON del perfil maestro</label>
+              <textarea
+                id="profile-json"
+                rows="9"
+                spellcheck="false"
+                autocomplete="off"
+                autocapitalize="off"
+                placeholder='{
+  "headline": null,
+  "summary": null,
+  "skills": [],
+  "experiences": [],
+  "education": [],
+  "certifications": [],
+  "projects": [],
+  "languages": []
+}'
+              ></textarea>
+              <div class="json-actions">
+                <button class="button button-secondary" id="apply-profile-json" type="button">Cargar JSON al formulario</button>
+                <button class="button button-quiet" id="download-profile-json" type="button">Descargar copia JSON</button>
+              </div>
+            </details>
+          </article>
+
+          <article class="card job-card" aria-labelledby="job-title-heading">
+            <div class="card-heading">
+              <span class="card-index">02</span>
+              <div>
+                <p class="eyebrow">CARGA O PEGA LA OFERTA</p>
+                <h2 id="job-title-heading">La vacante</h2>
+              </div>
+              <span class="manual-tag">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M8 2.2 13.3 4v3.8c0 3.2-2.2 5.4-5.3 6.8-3.1-1.4-5.3-3.6-5.3-6.8V4L8 2.2Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+                </svg>
+                Sin scraping
+              </span>
+            </div>
+            <p class="card-description">
+              Carga un DOCX o pega aquí el texto de la oferta. No accedemos a portales externos.
+            </p>
+
+            <label class="upload-zone cv-import-zone" for="job-docx-file">
+              <span class="upload-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <path d="M5 3.5h9l5 5v12H5v-17Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                  <path d="M14 3.5v5h5M8 13h8M8 16.5h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <span class="upload-copy">
+                <strong>Prellenar desde una vacante .docx</strong>
+                <span>El texto completo se conserva en el campo para que lo revises.</span>
+              </span>
+              <span class="upload-action">Elegir archivo</span>
+              <input id="job-docx-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+            </label>
+            <p class="profile-state" id="job-import-state" role="status">También puedes pegar la descripción manualmente.</p>
+
+            <div class="field-row">
+              <div class="field-group">
+                <label for="job-title">Puesto <span aria-hidden="true">*</span></label>
+                <input id="job-title" name="job-title" type="text" maxlength="160" placeholder="Ej. Analista de datos" required>
+              </div>
+              <div class="field-group">
+                <label for="company-name">Empresa <span class="optional">(opcional)</span></label>
+                <input id="company-name" name="company-name" type="text" maxlength="160" placeholder="Nombre de la empresa">
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label for="job-description">Descripción de la vacante <span aria-hidden="true">*</span></label>
+              <textarea
+                id="job-description"
+                name="job-description"
+                rows="8"
+                maxlength="30000"
+                placeholder="Pega la descripción completa del puesto..."
+                aria-describedby="description-help description-count"
+                required
+              ></textarea>
+              <div class="input-meta">
+                <span id="description-help">El texto se envía al proveedor configurado para su análisis.</span>
+                <span id="description-count">0 / 30 000</span>
+              </div>
+            </div>
+
+            <div class="field-group keyword-field">
+              <label for="required-skills">Habilidades clave <span class="optional">(opcional)</span></label>
+              <textarea id="required-skills" name="required-skills" rows="3" placeholder="Python&#10;SQL&#10;Gestión de proyectos"></textarea>
+              <span class="field-hint">Una por línea o separadas por comas. Si lo dejas vacío, se estiman del texto.</span>
+            </div>
+          </article>
+        </section>
+
+        <section class="action-row" aria-label="Analizar vacante">
+          <div class="action-note">
+            <span class="action-note-icon" aria-hidden="true">i</span>
+            <p>Tu perfil y la vacante se procesan en el motor local.</p>
+          </div>
+          <button class="button button-primary button-large" id="analyze-button" type="submit">
+            <span class="button-label">Analizar y adaptar</span>
+            <svg class="button-arrow" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M4 10h12m0 0-5-5m5 5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </section>
+        </form>
+        <section class="history-card" id="history-section" aria-labelledby="history-title" hidden>
+          <div class="history-heading">
+            <div>
+              <p class="eyebrow">GUARDADO EN ESTE NAVEGADOR</p>
+              <h2 id="history-title">Tus últimos CV</h2>
+            </div>
+            <button class="button button-quiet" id="clear-history-button" type="button">Borrar historial</button>
+          </div>
+          <p class="history-privacy">
+            Los archivos exportados pueden contener tu nombre y contacto. Se guardan únicamente en este navegador;
+            puedes borrarlos cuando quieras.
+          </p>
+          <ul class="history-list" id="history-list"></ul>
+          <p class="history-empty" id="history-empty" hidden>Aún no has exportado ningún CV.</p>
+        </section>
+        <p class="stale-note" id="results-stale" role="status" hidden>
+          El perfil o la vacante cambiaron. Vuelve a analizar antes de exportar.
+        </p>
+
+        <section class="loading-panel" id="loading-panel" aria-live="polite" aria-busy="false" hidden>
+          <span class="loading-spinner" aria-hidden="true"></span>
+          <div class="loading-copy">
+            <strong id="loading-title">Analizando la vacante</strong>
+            <span id="loading-message">Comparando tu perfil con la vacante.</span>
+            <progress aria-label="Análisis en curso"></progress>
+          </div>
+        </section>
+
+        <div class="alert-message" id="alert-message" role="alert" tabindex="-1" hidden></div>
+
+        <section class="results-section" id="results-section" aria-labelledby="results-title" hidden>
+          <div class="section-title-row">
+            <div>
+              <p class="eyebrow"><span class="eyebrow-line"></span> EVALUACIÓN TRANSPARENTE</p>
+              <h2 id="results-title">Una vista clara de tu afinidad.</h2>
+            </div>
+            <p class="result-job-label" id="result-job-label"></p>
+          </div>
+
+          <div class="bento-grid">
+            <article class="result-card score-card" aria-labelledby="score-title">
+              <div class="result-card-top">
+                <span class="result-label" id="score-title">Compatibilidad inicial</span>
+                <span class="score-info" title="Estimación basada en los requisitos que el modelo pudo relacionar con evidencia del perfil">i</span>
+              </div>
+              <div class="score-layout">
+                <div class="score-ring" id="score-ring" role="img" aria-label="Compatibilidad inicial">
+                  <div class="score-ring-inner">
+                    <span class="score-value" id="score-value">0</span>
+                    <span class="score-unit">%</span>
+                  </div>
+                </div>
+                <div class="score-caption">
+                  <strong id="score-caption-title">Cobertura semántica estimada</strong>
+                  <span>El modelo relaciona requisitos con evidencia del perfil.</span>
+                </div>
+              </div>
+              <div class="score-footer">
+                <span class="score-footer-dot" aria-hidden="true"></span>
+                <span>Un indicador, no una garantía de selección.</span>
+              </div>
+            </article>
+
+            <article class="result-card keyword-card" aria-labelledby="keywords-title">
+              <div class="result-card-top">
+                <div>
+                  <p class="eyebrow">COBERTURA DE REQUISITOS</p>
+                  <h3 id="keywords-title">Requisitos clave</h3>
+                </div>
+              </div>
+              <div class="keyword-columns">
+                <section class="keyword-column" aria-labelledby="matched-title">
+                  <h4 id="matched-title"><span class="keyword-dot is-match" aria-hidden="true"></span> Coinciden <span id="matched-count" class="count-pill">0</span></h4>
+                  <ul class="keyword-list is-matched" id="matched-keywords"></ul>
+                </section>
+                <section class="keyword-column" aria-labelledby="missing-title">
+                  <h4 id="missing-title"><span class="keyword-dot is-missing" aria-hidden="true"></span> Por cubrir <span id="missing-count" class="count-pill">0</span></h4>
+                  <ul class="keyword-list is-missing" id="missing-keywords"></ul>
+                </section>
+              </div>
+              <p class="keyword-disclaimer">Los requisitos sin evidencia se muestran como brechas; no los añadiremos al CV.</p>
+            </article>
+
+            <article class="result-card summary-card" aria-labelledby="summary-title">
+              <div class="result-card-top">
+                <div>
+                  <p class="eyebrow">SELECCIÓN DEL PERFIL MAESTRO</p>
+                  <h3 id="summary-title">Propuesta de perfil</h3>
+                </div>
+                <span class="content-badge">Borrador IA · revisar</span>
+              </div>
+              <p class="source-label" id="summary-source-label">Resumen del CV maestro</p>
+              <p class="summary-source" id="summary-source" hidden></p>
+              <label class="source-label" for="summary-text">Resumen propuesto para esta vacante</label>
+              <textarea class="summary-text" id="summary-text" rows="5" maxlength="1600" placeholder="El modelo propone un resumen cuando encuentra evidencia suficiente. Puedes editarlo aquí."></textarea>
+              <details class="summary-evidence-panel" id="summary-evidence-panel" hidden>
+                <summary>Ver datos del perfil usados en el resumen</summary>
+                <ul id="summary-evidence"></ul>
+              </details>
+              <p class="empty-note" id="summary-empty" hidden>El modelo no propuso un resumen. Puedes dejarlo vacío o escribir uno basado en tu experiencia.</p>
+            </article>
+
+            <article class="result-card experience-card" aria-labelledby="experience-title">
+              <div class="result-card-top experience-heading">
+                <div>
+                  <p class="eyebrow">ORDENADOS POR RELEVANCIA</p>
+                  <h3 id="experience-title">Logros seleccionados</h3>
+                </div>
+                <span class="selected-count" id="selected-count">0 incluidos</span>
+              </div>
+              <p class="experience-intro">Compara la fuente con la propuesta. Edita, excluye o conserva cada logro antes de exportar.</p>
+              <ol class="achievement-list" id="achievement-list"></ol>
+              <p class="empty-note" id="achievements-empty" hidden>No se seleccionaron viñetas para esta vacante. El resto del perfil aún puede incluirse.</p>
+            </article>
+          </div>
+
+          <section class="export-card" aria-labelledby="export-title">
+            <div class="export-copy">
+              <p class="eyebrow">ÚLTIMO PASO</p>
+              <h3 id="export-title">Tu CV, bajo tu control.</h3>
+              <p>La exportación vuelve a validar el perfil y respeta las viñetas que mantengas activas.</p>
+            </div>
+            <div class="export-controls">
+              <fieldset class="format-picker">
+                <legend>Formato de descarga</legend>
+                <label class="format-option">
+                  <input type="radio" name="export-format" value="pdf">
+                  <span class="format-choice">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path d="M5 2.8h6.5L16 7.3v9.9H5V2.8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                      <path d="M11 3v4.5h4.5M7.5 11h6M7.5 14h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                    </svg>
+                    PDF
+                  </span>
+                </label>
+                <label class="format-option">
+                  <input type="radio" name="export-format" value="docx" checked>
+                  <span class="format-choice">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path d="M5 2.8h6.5L16 7.3v9.9H5V2.8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                      <path d="M11 3v4.5h4.5M7.5 11h6M7.5 14h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                    </svg>
+                    DOCX
+                  </span>
+                </label>
+              </fieldset>
+
+              <div class="identity-fields">
+                <div class="field-group">
+                  <label for="full-name">Nombre para el CV <span aria-hidden="true">*</span></label>
+                  <input id="full-name" type="text" autocomplete="name" maxlength="160" required>
+                </div>
+                <div class="field-group">
+                  <label for="email">Correo de contacto <span aria-hidden="true">*</span></label>
+                  <input id="email" type="email" autocomplete="email" maxlength="254" required>
+                </div>
+              </div>
+              <details class="optional-contact">
+                <summary>Agregar datos de contacto opcionales</summary>
+                <div class="identity-fields optional-fields">
+                  <div class="field-group">
+                    <label for="phone">Teléfono</label>
+                    <input id="phone" type="tel" autocomplete="tel" maxlength="40">
+                  </div>
+                  <div class="field-group">
+                    <label for="location">Ubicación</label>
+                    <input id="location" type="text" autocomplete="address-level2" maxlength="120">
+                  </div>
+                  <div class="field-group">
+                    <label for="linkedin">URL de LinkedIn</label>
+                    <input id="linkedin" type="url" autocomplete="url" maxlength="300" placeholder="https://...">
+                  </div>
+                  <div class="field-group">
+                    <label for="portfolio">URL de portafolio</label>
+                    <input id="portfolio" type="url" maxlength="300" placeholder="https://...">
+                  </div>
+                  <div class="field-group">
+                    <label for="github">URL de GitHub</label>
+                    <input id="github" type="url" maxlength="300" placeholder="https://github.com/...">
+                  </div>
+                </div>
+              </details>
+              <button class="button button-primary export-button" id="export-button" type="button" disabled>
+                <span class="button-label">Descargar CV</span>
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M10 3v9m0 0 3.5-3.5M10 12 6.5 8.5M4 14.5v2h12v-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <p class="export-privacy">Tus datos de contacto se envían únicamente para generar este archivo.</p>
+              <label class="history-consent">
+                <input id="save-export-history" type="checkbox">
+                <span>Guardar una copia en el historial de este navegador (incluye mis datos de contacto).</span>
+              </label>
+            </div>
+          </section>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>Feltris<span class="footer-divider">/</span>Plataforma web que automatiza la adaptación de CVs a partir de un documento maestro para superar filtros ATS</span>
+        <a href="#main-content">Volver arriba <span aria-hidden="true">↑</span></a>
+      </footer>
+    </div>
+  </body>
+</html>

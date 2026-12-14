@@ -1,0 +1,35 @@
+# Environment and credentials
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+env/
+
+# Build and test artifacts
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Downloaded models and local caches
+model_cache/
+
+# Reference documents may contain personal information
+/pruebas de referencia/
+
+# Editor and operating-system files
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
