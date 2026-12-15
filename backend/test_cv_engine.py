@@ -148,6 +148,17 @@ def make_adapted(master: MasterCV) -> MasterCV:
     return MasterCV.model_validate(data)
 
 
+def make_adaptation_draft(master: MasterCV) -> dict:
+    adapted = make_adapted(master)
+    return {
+        "resumen": adapted.resumen,
+        "experiencia": [
+            {"id": experience.id, "logros": experience.logros}
+            for experience in adapted.experiencia
+        ],
+    }
+
+
 def visible_leaf_strings(value: object, *, skip_keys: set[str] | None = None) -> list[str]:
     skip = skip_keys or {"id"}
     found: list[str] = []
@@ -516,11 +527,13 @@ class AiEngineTests(unittest.TestCase):
             num_ctx=8192,
             max_num_ctx=8192,
         )
-        cv = engine.extract_master_cv(self.document)
-        self.assertEqual(cv.datos_personales.nombre_completo, "Ana Pérez López")
+        with self.assertRaises(LLMProviderError) as context:
+            engine.extract_master_cv(self.document)
+        self.assertIn("OLLAMA_NUM_CTX", str(context.exception))
+        # En el tope no se repite una petición idéntica: sería tiempo perdido.
         self.assertEqual(
             [request["options"]["num_ctx"] for request in fake.requests],
-            [8192, 8192],
+            [8192],
         )
         with self.assertRaises(ValueError):
             OllamaTailoringEngine(
@@ -603,12 +616,8 @@ class AiEngineTests(unittest.TestCase):
         self.assertEqual(fake.requests[0]["model"], "vision-model")
         self.assertEqual(len(fake.requests[0]["messages"][1]["images"]), 1)
 
-    def test_adaptation_retries_violations_and_preserves_every_field(self) -> None:
-        invalid = deepcopy(self.master.model_dump())
-        invalid["resumen"] = ""
-        invalid["experiencia"] = invalid["experiencia"][:1]
-        valid = make_adapted(self.master).model_dump()
-        fake = FakeOllama([json.dumps(invalid), json.dumps(valid)])
+    def test_adaptation_retries_invalid_draft_and_preserves_every_field(self) -> None:
+        fake = FakeOllama(["esto no es json", json.dumps(make_adaptation_draft(self.master))])
         engine = OllamaTailoringEngine(model_name="test-model", opener=fake)
         adapted, report = engine.adapt_master_cv(self.master, make_job())
         self.assertEqual(len(fake.requests), 2)
@@ -628,24 +637,39 @@ class AiEngineTests(unittest.TestCase):
         self.assertEqual(adapted.secciones_adicionales, self.master.secciones_adicionales)
         second_request = fake.requests[1]
         self.assertEqual(second_request["options"]["temperature"], 0)
-        self.assertIn("secciones_adicionales", second_request["format"]["required"])
+        self.assertEqual(
+            set(second_request["format"]["required"]),
+            {"resumen", "experiencia"},
+        )
+        # El prompt de adaptación ya no reenvía educación ni certificaciones.
+        prompt = second_request["messages"][1]["content"]
+        self.assertNotIn("Universidad Nacional", prompt)
+        self.assertNotIn("Google Data Analytics", prompt)
 
-    def test_adaptation_guardrail_repairs_after_all_retries_fail(self) -> None:
-        invalid = deepcopy(self.master.model_dump())
-        invalid["resumen"] = ""
-        invalid["experiencia"] = invalid["experiencia"][:1]
-        invalid["experiencia"][0]["logros"][0] = ""
-        invalid["habilidades"] = []
-        fake = FakeOllama([json.dumps(invalid)] * 3)
+    def test_adaptation_guardrail_repairs_empty_draft_without_retries(self) -> None:
+        draft = {
+            "resumen": None,
+            "experiencia": [
+                {"id": "exp_1", "logros": []},
+                {"id": "exp_2", "logros": [""]},
+            ],
+        }
+        fake = FakeOllama([json.dumps(draft)])
         engine = OllamaTailoringEngine(model_name="test-model", opener=fake)
         adapted, report = engine.adapt_master_cv(self.master, make_job())
+        # Una sola llamada: el guardarraíl repara en el servidor, sin reintentar.
+        self.assertEqual(len(fake.requests), 1)
         self.assertEqual(adaptation_violations(self.master, adapted), [])
         self.assertEqual(len(adapted.experiencia), 2)
         self.assertEqual(adapted.resumen, self.master.resumen)
+        self.assertEqual(
+            adapted.experiencia[0].logros,
+            self.master.experiencia[0].logros,
+        )
         self.assertTrue(adapted.experiencia[0].logros[0])
         self.assertEqual(adapted.habilidades, self.master.habilidades)
         self.assertTrue(report.advertencias)
-        self.assertEqual(report.reintentos, 3)
+        self.assertEqual(report.reintentos, 0)
 
     def test_adaptation_only_changes_summary_and_logros(self) -> None:
         candidate_dict = make_adapted(self.master).model_dump()
@@ -871,6 +895,37 @@ class ApiAndRenderingTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 422)
         self.assertIn("perfil maestro", response.json()["detail"])
+
+    def test_export_repairs_non_editable_drift_from_master(self) -> None:
+        drifted = deepcopy(self.adapted.model_dump())
+        drifted["habilidades"] = drifted["habilidades"][:1]
+        drifted["certificaciones"] = []
+        drifted["secciones_adicionales"] = []
+        drifted["experiencia"][0]["puesto"] = "Puesto alterado"
+        response = self.client.post(
+            "/api/cv/export",
+            json={
+                "master_cv": self.master.model_dump(mode="json"),
+                "cv_adaptado": drifted,
+                "format": "docx",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        document = Document(io.BytesIO(response.content))
+        extracted = "\n".join(
+            [paragraph.text for paragraph in document.paragraphs]
+            + [
+                cell.text
+                for table in document.tables
+                for row in table.rows
+                for cell in row.cells
+            ]
+        )
+        # Los campos no editables vuelven del maestro y los logros adaptados se conservan.
+        self.assertIn(self.master.habilidades[0], extracted)
+        self.assertIn(self.master.experiencia[0].puesto, extracted)
+        self.assertIn(self.adapted.experiencia[0].logros[0], extracted)
+        self.assertNotIn("Puesto alterado", extracted)
 
     def test_long_unbroken_text_is_not_truncated(self) -> None:
         long_token = "X" * 260

@@ -99,6 +99,20 @@ class MasterCV(StrictModel):
     secciones_adicionales: list[SeccionAdicional]
 
 
+class AdaptedExperience(StrictModel):
+    """Solo los logros editables de una experiencia, identificada por su id."""
+
+    id: str = Field(min_length=1)
+    logros: list[str]
+
+
+class AdaptationDraft(StrictModel):
+    """Respuesta ligera de la adaptación: únicamente resumen y logros."""
+
+    resumen: OptionalText
+    experiencia: list[AdaptedExperience]
+
+
 class JobDescription(StrictModel):
     job_title: str = Field(min_length=1)
     company_name: OptionalText = None

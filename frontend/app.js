@@ -84,6 +84,7 @@ const elements = {
 
 const state = {
   profile: null,
+  adaptedMaster: null,
   result: null,
   entrySequence: 0,
   otros: [],
@@ -995,6 +996,7 @@ function clearError() {
 function invalidateResult() {
   const hadResult = Boolean(state.result);
   state.result = null;
+  state.adaptedMaster = null;
   elements.resultsSection.hidden = true;
   elements.exportButton.disabled = true;
   elements.adaptedJson.value = "";
@@ -1179,6 +1181,7 @@ function renderResult(payload, job) {
   }
   state.result = payload;
   if (!state.profile) state.profile = getProfile();
+  if (!state.adaptedMaster) state.adaptedMaster = clone(state.profile);
 
   const report = payload.informe;
   const score = Math.max(0, Math.min(100, Number(report.puntaje_afinidad) || 0));
@@ -1229,6 +1232,7 @@ async function analyzeJob() {
     const profile = getProfile();
     const job = buildJobDescription();
     invalidateResult();
+    state.adaptedMaster = clone(profile);
     elements.resultsStale.hidden = true;
     setBusy(
       true,
@@ -1255,6 +1259,29 @@ function syncContactIntoAdapted() {
   renderAdaptedJson();
 }
 
+function reconcileAdapted(master, adapted) {
+  // El servidor solo permite editar resumen y logros. Reconstruimos el resto
+  // desde el maestro para que la exportación nunca falle por datos no editables.
+  const reconciled = clone(master);
+  if (adapted?.resumen) reconciled.resumen = adapted.resumen;
+  const byId = new Map();
+  (adapted?.experiencia || []).forEach((experience) => {
+    if (experience?.id) byId.set(experience.id, experience);
+  });
+  reconciled.experiencia = (master.experiencia || []).map((masterExperience, index) => {
+    const candidate = byId.get(masterExperience.id) || adapted?.experiencia?.[index];
+    if (!candidate || !Array.isArray(candidate.logros)) {
+      return clone(masterExperience);
+    }
+    const logros = (masterExperience.logros || []).map((original, bulletIndex) => {
+      const text = candidate.logros[bulletIndex];
+      return typeof text === "string" && text.trim() ? text : original;
+    });
+    return { ...clone(masterExperience), logros };
+  });
+  return reconciled;
+}
+
 function buildExportPayload() {
   const profile = getProfile();
   if (!profile.datos_personales.nombre_completo) {
@@ -1268,12 +1295,17 @@ function buildExportPayload() {
   if (!state.result) {
     throw new Error("Primero analiza la vacante para revisar el resultado.");
   }
-  const adapted = clone(state.result.cv_adaptado);
+  // Se envía el mismo perfil maestro con el que se adaptó, no uno reconstruido
+  // desde el formulario: así los campos no editables coinciden exactamente.
+  const master = clone(state.adaptedMaster || state.profile || profile);
+  master.datos_personales = clone(profile.datos_personales);
+  const adapted = reconcileAdapted(master, state.result.cv_adaptado);
   adapted.datos_personales = clone(profile.datos_personales);
-  state.result.cv_adaptado.datos_personales = clone(profile.datos_personales);
+  state.result.cv_adaptado = clone(adapted);
+  renderAdaptedJson();
   const format = document.querySelector('input[name="export-format"]:checked').value;
   return {
-    master_cv: profile,
+    master_cv: master,
     cv_adaptado: adapted,
     format,
   };
@@ -1417,6 +1449,10 @@ async function saveProfile() {
 }
 
 async function loadActiveUserProfile() {
+  if (state.result) {
+    // No pisar un CV ya importado o adaptado si la carga inicial termina tarde.
+    return;
+  }
   try {
     const record = await readRecord("profiles", profileKey(activeUserId));
     if (record?.profile) {

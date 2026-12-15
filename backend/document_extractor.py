@@ -49,25 +49,36 @@ class ExtractedDocument:
     def plain_text(self) -> str:
         return "\n".join(block.text for block in self.bloques if block.text.strip())
 
-    def to_ai_payload(self) -> dict[str, object]:
-        """Payload estructurado por páginas, zonas y bloques en orden de lectura."""
-        pages: dict[int, list[dict[str, object]]] = {}
+    def to_ai_text(self) -> str:
+        """Texto lineal para el prompt, con marcadores mínimos de página y columna.
+
+        Sustituye al antiguo payload JSON por bloque: el modelo recibe el mismo
+        contenido en orden de lectura con mucho menos envoltorio, lo que reduce
+        los tokens del prompt y acelera su evaluación en Ollama.
+        """
+        lines: list[str] = []
+        current_page: int | None = None
+        current_column: str | None = None
         for block in self.bloques:
-            page_number = block.page if block.page is not None else 1
-            pages.setdefault(page_number, []).append(
-                {
-                    "columna": block.column or "principal",
-                    "tipo": block.kind,
-                    "texto": block.text,
-                }
-            )
-        return {
-            "formato": self.formato,
-            "paginas": [
-                {"pagina": page, "bloques": blocks}
-                for page, blocks in sorted(pages.items())
-            ],
-        }
+            text = block.text.strip()
+            if not text:
+                continue
+            page = block.page if block.page is not None else 1
+            if page != current_page:
+                current_page = page
+                current_column = None
+                lines.append(f"\n[Página {page}]")
+            column = block.column or "principal"
+            if column != current_column:
+                current_column = column
+                lines.append(f"[{column}]")
+            if block.kind == "heading":
+                lines.append(f"## {text}")
+            elif block.kind == "bullet":
+                lines.append(f"- {text}")
+            else:
+                lines.append(text)
+        return "\n".join(lines).strip()
 
 
 _BULLET_PREFIX = re.compile(r"^\s*(?:[-*•▪◦–—]\s+|\d+[.)]\s+)")

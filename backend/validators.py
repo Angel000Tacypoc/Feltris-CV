@@ -5,8 +5,8 @@ import unicodedata
 from copy import deepcopy
 from typing import Any
 
-from .document_extractor import ExtractedBlock, ExtractedDocument
-from .schemas import AdaptationReport, JobDescription, MasterCV
+from .document_extractor import ExtractedDocument
+from .schemas import AdaptationDraft, AdaptationReport, JobDescription, MasterCV
 
 _SECTION_LABEL_TOKENS = {
     "about",
@@ -450,6 +450,42 @@ def apply_adaptation_guardrails(
     return normalize_master_cv_ids(repaired), warnings
 
 
+def merge_adaptation_draft(
+    master: MasterCV,
+    draft: AdaptationDraft,
+) -> tuple[MasterCV, list[str]]:
+    """Mezcla resumen y logros adaptados sobre el perfil maestro completo.
+
+    El modelo solo devuelve los campos editables; el servidor conserva intactos
+    datos personales, educación, habilidades, idiomas, certificaciones y
+    secciones adicionales. El guardarraíl sigue actuando como red de seguridad.
+    """
+    warnings: list[str] = []
+    data = deepcopy(master.model_dump())
+
+    if draft.resumen:
+        data["resumen"] = draft.resumen.strip()
+    else:
+        warnings.append(
+            "El modelo no devolvió resumen; se conservó el del perfil maestro."
+        )
+
+    by_id = {item.id: item for item in draft.experiencia}
+    for index, master_exp in enumerate(master.experiencia):
+        draft_exp = by_id.get(master_exp.id)
+        if draft_exp is None:
+            warnings.append(
+                f"El modelo omitió la experiencia {index + 1}; "
+                "se conservaron sus logros originales."
+            )
+            continue
+        data["experiencia"][index]["logros"] = list(draft_exp.logros)
+
+    candidate = MasterCV.model_validate(data)
+    repaired, guardrail_warnings = apply_adaptation_guardrails(master, candidate)
+    return repaired, [*warnings, *guardrail_warnings]
+
+
 def extract_job_keywords(job: JobDescription) -> list[str]:
     explicit = [*job.required_skills, *job.extracted_keywords]
     result: list[str] = []
@@ -503,7 +539,3 @@ def build_adaptation_report(
         advertencias=warnings,
         reintentos=retries,
     )
-
-
-def block_texts(document: ExtractedDocument) -> list[ExtractedBlock]:
-    return list(document.bloques)

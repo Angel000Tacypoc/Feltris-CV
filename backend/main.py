@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import os
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -41,6 +43,13 @@ from .validators import (
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
+if not logging.getLogger().handlers:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+logger = logging.getLogger(__name__)
+
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
@@ -77,6 +86,10 @@ def _supports_vision(engine: StructuredCVEngine) -> bool:
     return bool(getattr(engine, "vision_model_name", None)) and callable(
         getattr(engine, "extract_master_cv_from_images", None)
     )
+
+
+def _log_stage(stage: str, started: float) -> None:
+    logger.info("%s: %.1f s", stage, time.perf_counter() - started)
 
 
 def _consolidate_adaptation(
@@ -116,7 +129,7 @@ def create_app(engine: StructuredCVEngine | None = None) -> FastAPI:
         active_engine: StructuredCVEngine = OllamaTailoringEngine(
             base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
             model_name=os.getenv("OLLAMA_MODEL", "gemma3:4b"),
-            timeout_seconds=float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "180")),
+            timeout_seconds=float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "420")),
             vision_model_name=os.getenv("OLLAMA_VISION_MODEL") or None,
             num_ctx=int(os.getenv("OLLAMA_NUM_CTX", "16384")),
             max_num_ctx=int(os.getenv("OLLAMA_MAX_NUM_CTX", "16384")),
@@ -157,6 +170,7 @@ def create_app(engine: StructuredCVEngine | None = None) -> FastAPI:
 
     @application.post("/api/cv/import", response_model=CVImportResponse)
     async def import_cv_endpoint(request: Request) -> CVImportResponse:
+        request_started = time.perf_counter()
         data = await _read_upload(
             request,
             "Selecciona un archivo PDF, DOCX, TXT o Markdown para importar.",
@@ -174,12 +188,16 @@ def create_app(engine: StructuredCVEngine | None = None) -> FastAPI:
                     detail=str(error),
                 ) from error
             try:
+                render_started = time.perf_counter()
                 images = await run_in_threadpool(
                     render_pdf_pages_to_png, error.pdf_bytes
                 )
+                _log_stage("Importación: rasterizado del PDF", render_started)
+                ai_started = time.perf_counter()
                 suggestion = await run_in_threadpool(
                     active_engine.extract_master_cv_from_images, images
                 )
+                _log_stage("Importación: extracción visual con IA", ai_started)
             except DocumentExtractionError as inner:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -191,6 +209,7 @@ def create_app(engine: StructuredCVEngine | None = None) -> FastAPI:
                     detail=str(inner),
                 ) from inner
             suggestion = normalize_master_cv_ids(suggestion)
+            _log_stage("Importación total (visual)", request_started)
             return CVImportResponse(
                 master_cv=suggestion,
                 extraccion=ExtractionSummary(
@@ -208,16 +227,20 @@ def create_app(engine: StructuredCVEngine | None = None) -> FastAPI:
                 detail=str(error),
             ) from error
 
+        _log_stage("Importación: extracción del documento", request_started)
         try:
+            ai_started = time.perf_counter()
             suggestion = await run_in_threadpool(
                 active_engine.extract_master_cv, document
             )
+            _log_stage("Importación: extracción con IA", ai_started)
         except LLMProviderError as error:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=str(error),
             ) from error
         master_cv = normalize_master_cv_ids(suggestion)
+        _log_stage("Importación total", request_started)
         return CVImportResponse(
             master_cv=master_cv,
             extraccion=ExtractionSummary(
@@ -230,12 +253,13 @@ def create_app(engine: StructuredCVEngine | None = None) -> FastAPI:
 
     @application.post("/api/job/import", response_model=JobImportPreview)
     async def import_job_endpoint(request: Request) -> JobImportPreview:
+        request_started = time.perf_counter()
         data = await _read_upload(
             request,
             "Selecciona un archivo PDF, DOCX, TXT o Markdown de la vacante.",
         )
         try:
-            return await run_in_threadpool(
+            preview = await run_in_threadpool(
                 extract_job_preview,
                 data,
                 _upload_filename(request),
@@ -251,16 +275,21 @@ def create_app(engine: StructuredCVEngine | None = None) -> FastAPI:
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=str(error),
             ) from error
+        _log_stage("Importación de vacante", request_started)
+        return preview
 
     @application.post("/api/cv/tailor", response_model=TailorResponse)
     async def tailor_cv_endpoint(payload: TailorRequest) -> TailorResponse:
+        request_started = time.perf_counter()
         master = normalize_master_cv_ids(payload.master_cv)
         try:
+            ai_started = time.perf_counter()
             adapted, report = await run_in_threadpool(
                 active_engine.adapt_master_cv,
                 master,
                 payload.job_description,
             )
+            _log_stage("Adaptación: llamada a IA", ai_started)
         except LLMProviderError as error:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -274,20 +303,35 @@ def create_app(engine: StructuredCVEngine | None = None) -> FastAPI:
         adapted, report = _consolidate_adaptation(
             master, payload.job_description, adapted, report
         )
+        _log_stage("Adaptación total", request_started)
         return TailorResponse(cv_adaptado=adapted, informe=report)
 
     @application.post("/api/cv/export")
     def export_cv_endpoint(payload: ExportRequest) -> Response:
+        request_started = time.perf_counter()
         master = normalize_master_cv_ids(payload.master_cv)
         adapted = normalize_master_cv_ids(payload.cv_adaptado)
         violations = adaptation_violations(master, adapted)
         if violations:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    "El CV adaptado no conserva toda la información del perfil maestro: "
-                    + "; ".join(violations[:5])
-                ),
+            same_structure = len(adapted.experiencia) == len(master.experiencia) and all(
+                len(candidate.logros) == len(source.logros)
+                for source, candidate in zip(master.experiencia, adapted.experiencia)
+            )
+            if not same_structure:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=(
+                        "El CV adaptado no conserva toda la información del perfil maestro: "
+                        + "; ".join(violations[:5])
+                    ),
+                )
+            # Solo cambiaron campos no editables (habilidades, certificaciones,
+            # secciones, puesto, etc.). Se restauran desde el maestro en lugar
+            # de impedir la descarga: solo resumen y logros son editables.
+            adapted, repair_warnings = apply_adaptation_guardrails(master, adapted)
+            logger.warning(
+                "Exportación: se restauraron campos no editables desde el perfil maestro: %s",
+                "; ".join(repair_warnings) or "sin advertencias",
             )
 
         if payload.format == "pdf":
@@ -317,6 +361,7 @@ def create_app(engine: StructuredCVEngine | None = None) -> FastAPI:
             )
             filename = "CV_Adaptado_ATS.docx"
 
+        _log_stage(f"Exportación {payload.format}", request_started)
         return Response(
             content=content,
             media_type=media_type,
