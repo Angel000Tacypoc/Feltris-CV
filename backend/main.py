@@ -1,214 +1,129 @@
 from __future__ import annotations
 
 import os
-import zipfile
-from io import BytesIO
 from pathlib import Path
 
 from dotenv import load_dotenv
-from docx.opc.exceptions import PackageNotFoundError
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from lxml.etree import XMLSyntaxError
 from starlette.concurrency import run_in_threadpool
 
 from .ai_engine import (
     LLMProviderError,
     OllamaTailoringEngine,
-    TailoringEngine,
-    build_source_catalog,
+    StructuredCVEngine,
 )
-from .generator import build_tailored_result, generate_docx_bytes, generate_pdf_bytes
-from .importer import (
-    build_profile_extraction_text,
-    extract_docx_preview,
-    extract_job_docx_preview,
+from .document_extractor import (
+    DocumentExtractionError,
+    ScannedPdfError,
+    extract_document,
+    render_pdf_pages_to_png,
 )
-from .matcher import FastEmbedEmbedder, SemanticMatcher
+from .generator import generate_docx_bytes, generate_pdf_bytes
+from .importer import extract_job_preview
 from .schemas import (
-    BulletReference,
-    BulletMatch,
-    CVImportPreview,
+    AdaptationReport,
+    CVImportResponse,
     ExportRequest,
+    ExtractionSummary,
     JobImportPreview,
-    MasterProfile,
-    MatchResult,
+    MasterCV,
     TailorRequest,
-    TailoredCvResult,
+    TailorResponse,
+)
+from .validators import (
+    adaptation_violations,
+    apply_adaptation_guardrails,
+    build_adaptation_report,
+    normalize_master_cv_ids,
 )
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-MAX_DOCX_IMPORT_BYTES = 10 * 1024 * 1024
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
-async def _read_docx_upload(request: Request, empty_detail: str) -> bytes:
+async def _read_upload(request: Request, empty_detail: str) -> bytes:
     content_length = request.headers.get("content-length")
     if (
         content_length
         and content_length.isdigit()
-        and int(content_length) > MAX_DOCX_IMPORT_BYTES
+        and int(content_length) > MAX_UPLOAD_BYTES
     ):
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="El archivo DOCX supera el límite de 10 MB.",
+            detail="El archivo supera el límite de 10 MB.",
         )
-
     data = await request.body()
     if not data:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=empty_detail,
-        )
-    if len(data) > MAX_DOCX_IMPORT_BYTES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=empty_detail)
+    if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="El archivo DOCX supera el límite de 10 MB.",
-        )
-    if not zipfile.is_zipfile(BytesIO(data)):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="El archivo no es un DOCX válido.",
+            detail="El archivo supera el límite de 10 MB.",
         )
     return data
 
 
-def _match_from_tailored_result(
-    profile: MasterProfile,
-    result: TailoredCvResult,
-    selected_bullets: list[BulletReference] | None,
-) -> MatchResult:
-    if result.summary_source != profile.summary:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="El resumen de origen ya no coincide con el perfil maestro.",
-        )
+def _upload_filename(request: Request) -> str | None:
+    query_name = request.query_params.get("filename")
+    if query_name:
+        return query_name
+    return request.headers.get("x-filename")
 
-    source_catalog = build_source_catalog(profile)
-    if any(
-        source_catalog.get(item.source_id) != item.text
-        for item in result.summary_evidence
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="La evidencia del resumen no coincide con el perfil maestro.",
-        )
-    if (
-        result.content.summary
-        and result.content.summary != profile.summary
-        and not result.summary_evidence
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="El resumen adaptado debe incluir evidencia del perfil maestro.",
-        )
-    if any(skill not in profile.skills for skill in result.content.skills):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="El resultado contiene habilidades que no están en el perfil maestro.",
-        )
 
-    available_bullets: dict[tuple[int, int], BulletMatch] = {}
-    for item in result.matched_bullets:
-        reference = (item.experience_index, item.bullet_index)
-        if reference in available_bullets:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="El resultado contiene viñetas repetidas.",
-            )
-        try:
-            source_text = profile.experiences[item.experience_index].bullets[item.bullet_index]
-        except IndexError as error:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="El resultado hace referencia a una viñeta inexistente.",
-            ) from error
-        if item.text != source_text:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Una viñeta no coincide con el texto fuente del perfil.",
-            )
-        available_bullets[reference] = item
-
-    if selected_bullets is None:
-        selected_references = set(available_bullets)
-    else:
-        selected_references = {
-            (item.experience_index, item.bullet_index)
-            for item in selected_bullets
-        }
-        if len(selected_references) != len(selected_bullets):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="La selección contiene viñetas repetidas.",
-            )
-        if selected_references - available_bullets.keys():
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="La selección contiene viñetas que no están en el resultado.",
-            )
-
-    requirements = [
-        *result.matched_keywords,
-        *result.missing_keywords,
-    ]
-    score = (
-        round(len(result.matched_keywords) / len(requirements) * 100, 2)
-        if requirements
-        else 0.0
-    )
-    return MatchResult(
-        initial_match_score=score,
-        keyword_match={
-            "matched": result.matched_keywords,
-            "missing": result.missing_keywords,
-        },
-        matched_bullets=[
-            item
-            for reference, item in available_bullets.items()
-            if reference in selected_references
-        ],
-        matched_skills=result.content.skills,
-        tailored_summary=result.content.summary,
-        summary_evidence=result.summary_evidence,
+def _supports_vision(engine: StructuredCVEngine) -> bool:
+    return bool(getattr(engine, "vision_model_name", None)) and callable(
+        getattr(engine, "extract_master_cv_from_images", None)
     )
 
 
-def create_app(matcher: TailoringEngine | None = None) -> FastAPI:
+def _consolidate_adaptation(
+    master: MasterCV,
+    job,
+    adapted: MasterCV,
+    report: AdaptationReport,
+) -> tuple[MasterCV, AdaptationReport]:
+    """Aplica el guardarraíl también si el motor inyectado no lo hizo."""
+    violations = adaptation_violations(master, adapted)
+    if violations:
+        repaired, warnings = apply_adaptation_guardrails(master, adapted)
+        combined_warnings = [*report.advertencias, *warnings]
+        report = build_adaptation_report(
+            job,
+            repaired,
+            combined_warnings,
+            retries=report.reintentos,
+        )
+        return repaired, report
+    return normalize_master_cv_ids(adapted), report
+
+
+def create_app(engine: StructuredCVEngine | None = None) -> FastAPI:
     application = FastAPI(
         title="ATS CV Tailor Engine",
-        version="1.0.0",
-        description="Motor local con asistencia de IA para adaptar CVs a vacantes.",
+        version="2.0.0",
+        description="Flujo de 4 pasos: extracción universal, JSON Maestro, adaptación y renderizado.",
     )
-    profile_extractor: OllamaTailoringEngine | None = None
-    if matcher is None:
+    if engine is None:
         provider = os.getenv("CV_AI_PROVIDER", "ollama").strip().casefold()
-        if provider == "ollama":
-            active_matcher = OllamaTailoringEngine(
-                base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
-                model_name=os.getenv("OLLAMA_MODEL", "gemma3:4b"),
-                timeout_seconds=float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "180")),
-            )
-            profile_extractor = active_matcher
-        elif provider == "fastembed":
-            model_name = os.getenv(
-                "FASTEMBED_MODEL",
-                "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
-            )
-            cache_dir = os.getenv("FASTEMBED_CACHE_PATH")
-            active_matcher = SemanticMatcher(
-                embedder=FastEmbedEmbedder(model_name=model_name, cache_dir=cache_dir)
-            )
-        else:
+        if provider != "ollama":
             raise ValueError(
-                "CV_AI_PROVIDER debe ser «ollama» o «fastembed»."
+                "El flujo de 4 pasos requiere CV_AI_PROVIDER=ollama; "
+                "fastembed no genera JSON ni adaptaciones."
             )
+        active_engine: StructuredCVEngine = OllamaTailoringEngine(
+            base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
+            model_name=os.getenv("OLLAMA_MODEL", "gemma3:4b"),
+            timeout_seconds=float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "180")),
+            vision_model_name=os.getenv("OLLAMA_VISION_MODEL") or None,
+            num_ctx=int(os.getenv("OLLAMA_NUM_CTX", "16384")),
+            max_num_ctx=int(os.getenv("OLLAMA_MAX_NUM_CTX", "16384")),
+        )
     else:
-        active_matcher = matcher
-        if isinstance(active_matcher, OllamaTailoringEngine):
-            profile_extractor = active_matcher
-    application.state.matcher = active_matcher
+        active_engine = engine
+    application.state.engine = active_engine
 
     origins = [
         origin.strip()
@@ -223,106 +138,127 @@ def create_app(matcher: TailoringEngine | None = None) -> FastAPI:
             CORSMiddleware,
             allow_origins=origins,
             allow_methods=["GET", "POST"],
-            allow_headers=["Content-Type"],
+            allow_headers=["Content-Type", "X-Filename"],
         )
 
     @application.get("/health", status_code=status.HTTP_200_OK)
     def health_check() -> dict[str, str]:
         response: dict[str, str] = {
             "status": "ok",
-            "engine": active_matcher.provider_name,
+            "engine": active_engine.provider_name,
         }
-        model_name = getattr(active_matcher, "model_name", None)
+        model_name = getattr(active_engine, "model_name", None)
         if model_name:
             response["model"] = model_name
+        vision_model = getattr(active_engine, "vision_model_name", None)
+        if vision_model:
+            response["vision_model"] = vision_model
         return response
 
-    @application.post("/api/cv/import", response_model=CVImportPreview)
-    async def import_cv_endpoint(request: Request) -> CVImportPreview:
-        data = await _read_docx_upload(
+    @application.post("/api/cv/import", response_model=CVImportResponse)
+    async def import_cv_endpoint(request: Request) -> CVImportResponse:
+        data = await _read_upload(
             request,
-            "Selecciona un archivo DOCX para importar.",
+            "Selecciona un archivo PDF, DOCX, TXT o Markdown para importar.",
         )
+        filename = _upload_filename(request)
+        content_type = request.headers.get("content-type")
+        try:
+            document = await run_in_threadpool(
+                extract_document, data, filename, content_type
+            )
+        except ScannedPdfError as error:
+            if not _supports_vision(active_engine):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=str(error),
+                ) from error
+            try:
+                images = await run_in_threadpool(
+                    render_pdf_pages_to_png, error.pdf_bytes
+                )
+                suggestion = await run_in_threadpool(
+                    active_engine.extract_master_cv_from_images, images
+                )
+            except DocumentExtractionError as inner:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=str(inner),
+                ) from inner
+            except LLMProviderError as inner:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=str(inner),
+                ) from inner
+            suggestion = normalize_master_cv_ids(suggestion)
+            return CVImportResponse(
+                master_cv=suggestion,
+                extraccion=ExtractionSummary(
+                    formato="pdf_visual",
+                    paginas=error.pages,
+                    bloques=0,
+                    advertencias=[
+                        "El PDF se procesó como imágenes mediante el modelo visual de Ollama."
+                    ],
+                ),
+            )
+        except DocumentExtractionError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(error),
+            ) from error
 
         try:
-            preview = extract_docx_preview(data)
-        except (
-            PackageNotFoundError,
-            zipfile.BadZipFile,
-            XMLSyntaxError,
-            KeyError,
-            ValueError,
-        ) as error:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No se pudo leer el documento DOCX. Verifica que no esté dañado.",
-            ) from error
-        profile_text = build_profile_extraction_text(preview)
-        if profile_text and profile_extractor is not None:
-            try:
-                suggestion = await run_in_threadpool(
-                    profile_extractor.extract_master_profile,
-                    profile_text,
-                )
-            except LLMProviderError as error:
-                preview.profile_import_error = str(error)
-            else:
-                if any(
-                    (
-                        suggestion.headline,
-                        suggestion.summary,
-                        suggestion.years_of_experience,
-                        suggestion.primary_industry,
-                        suggestion.skills,
-                        suggestion.experiences,
-                        suggestion.education,
-                        suggestion.certifications,
-                        suggestion.projects,
-                        suggestion.languages,
-                    )
-                ):
-                    preview.profile_suggestion = suggestion
-                else:
-                    preview.profile_import_error = (
-                        "Ollama no encontró contenido profesional para rellenar el perfil."
-                    )
-        elif profile_text:
-            preview.profile_import_error = (
-                "La extracción con IA requiere CV_AI_PROVIDER=ollama; "
-                "se aplicó la importación por reglas."
+            suggestion = await run_in_threadpool(
+                active_engine.extract_master_cv, document
             )
-        return preview
+        except LLMProviderError as error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(error),
+            ) from error
+        master_cv = normalize_master_cv_ids(suggestion)
+        return CVImportResponse(
+            master_cv=master_cv,
+            extraccion=ExtractionSummary(
+                formato=document.formato,
+                paginas=document.paginas,
+                bloques=len(document.bloques),
+                advertencias=document.advertencias,
+            ),
+        )
 
     @application.post("/api/job/import", response_model=JobImportPreview)
     async def import_job_endpoint(request: Request) -> JobImportPreview:
-        data = await _read_docx_upload(
+        data = await _read_upload(
             request,
-            "Selecciona un documento DOCX para importar.",
+            "Selecciona un archivo PDF, DOCX, TXT o Markdown de la vacante.",
         )
-
         try:
-            preview = extract_job_docx_preview(data)
-        except (
-            PackageNotFoundError,
-            zipfile.BadZipFile,
-            XMLSyntaxError,
-            KeyError,
-            ValueError,
-        ) as error:
+            return await run_in_threadpool(
+                extract_job_preview,
+                data,
+                _upload_filename(request),
+                request.headers.get("content-type"),
+            )
+        except DocumentExtractionError as error:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No se pudo leer el documento DOCX. Verifica que no esté dañado.",
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(error),
             ) from error
-        return preview
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(error),
+            ) from error
 
-    @application.post(
-        "/api/cv/tailor",
-        response_model=TailoredCvResult,
-    )
-    def tailor_cv_endpoint(payload: TailorRequest) -> TailoredCvResult:
+    @application.post("/api/cv/tailor", response_model=TailorResponse)
+    async def tailor_cv_endpoint(payload: TailorRequest) -> TailorResponse:
+        master = normalize_master_cv_ids(payload.master_cv)
         try:
-            match = active_matcher.match(
-                payload.master_profile,
+            adapted, report = await run_in_threadpool(
+                active_engine.adapt_master_cv,
+                master,
                 payload.job_description,
             )
         except LLMProviderError as error:
@@ -335,21 +271,28 @@ def create_app(matcher: TailoringEngine | None = None) -> FastAPI:
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=str(error),
             ) from error
-        response = build_tailored_result(payload.master_profile, match)
-        return response
+        adapted, report = _consolidate_adaptation(
+            master, payload.job_description, adapted, report
+        )
+        return TailorResponse(cv_adaptado=adapted, informe=report)
 
     @application.post("/api/cv/export")
     def export_cv_endpoint(payload: ExportRequest) -> Response:
-        match = _match_from_tailored_result(
-            payload.master_profile,
-            payload.tailored_result,
-            payload.selected_bullets,
-        )
-        result = build_tailored_result(payload.master_profile, match)
+        master = normalize_master_cv_ids(payload.master_cv)
+        adapted = normalize_master_cv_ids(payload.cv_adaptado)
+        violations = adaptation_violations(master, adapted)
+        if violations:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    "El CV adaptado no conserva toda la información del perfil maestro: "
+                    + "; ".join(violations[:5])
+                ),
+            )
 
         if payload.format == "pdf":
             try:
-                content = generate_pdf_bytes(result, payload.pii_profile)
+                content = generate_pdf_bytes(adapted)
             except (ImportError, OSError, RuntimeError) as error:
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -361,19 +304,24 @@ def create_app(matcher: TailoringEngine | None = None) -> FastAPI:
             media_type = "application/pdf"
             filename = "CV_Adaptado_ATS.pdf"
         else:
-            content = generate_docx_bytes(result, payload.pii_profile)
+            try:
+                content = generate_docx_bytes(adapted)
+            except (ImportError, OSError, RuntimeError) as error:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="No se pudo generar el documento DOCX.",
+                ) from error
             media_type = (
                 "application/vnd.openxmlformats-officedocument."
                 "wordprocessingml.document"
             )
             filename = "CV_Adaptado_ATS.docx"
 
-        response = Response(
+        return Response(
             content=content,
             media_type=media_type,
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
-        return response
 
     frontend_directory = Path(__file__).resolve().parent.parent / "frontend"
     application.mount(

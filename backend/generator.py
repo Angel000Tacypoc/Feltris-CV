@@ -1,385 +1,591 @@
 from __future__ import annotations
 
+from contextlib import redirect_stderr, redirect_stdout
 from html import escape
-from io import BytesIO
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from docx.text.paragraph import Paragraph
+from io import BytesIO, StringIO
 
 from .schemas import (
-    Certification,
-    Education,
-    Language,
-    MasterProfile,
-    MatchResult,
-    PIIProfile,
-    Project,
-    TailoredCvResult,
-    TailoredExperience,
-    TailoredProfile,
+    Certificacion,
+    DatosPersonales,
+    Educacion,
+    Experiencia,
+    Idioma,
+    MasterCV,
+    SeccionAdicional,
 )
 
 
-def generate_tailored_profile(
-    profile: MasterProfile,
-    match: MatchResult,
-) -> TailoredProfile:
-    selected_bullets = {
-        (item.experience_index, item.bullet_index): rank
-        for rank, item in enumerate(match.matched_bullets)
-    }
-    selected_texts = {
-        (item.experience_index, item.bullet_index): (
-            item.tailored_text
-            or profile.experiences[item.experience_index].bullets[item.bullet_index]
-        )
-        for item in match.matched_bullets
-    }
-    experiences: list[TailoredExperience] = []
-    for experience_index, experience in enumerate(profile.experiences):
-        bullet_indexes = sorted(
-            (
-                bullet_index
-                for bullet_index in range(len(experience.bullets))
-                if (experience_index, bullet_index) in selected_bullets
-            ),
-            key=lambda bullet_index: selected_bullets[(experience_index, bullet_index)],
-        )
-        bullets = [
-            selected_texts[(experience_index, bullet_index)]
-            for bullet_index in bullet_indexes
-        ]
-        if bullets:
-            experiences.append(
-                TailoredExperience(
-                    role=experience.role,
-                    company=experience.company,
-                    industry=experience.industry,
-                    start_date=experience.start_date,
-                    end_date=experience.end_date,
-                    is_current=experience.is_current,
-                    bullets=bullets,
-                )
-            )
-
-    content = TailoredProfile(
-        headline=profile.headline,
-        summary=match.tailored_summary or profile.summary,
-        skills=match.matched_skills,
-        experiences=experiences,
-        education=profile.education,
-        certifications=profile.certifications,
-        projects=profile.projects,
-        languages=profile.languages,
-    )
-    return content
+def _clean(value: str | None) -> str:
+    return value.strip() if value and value.strip() else ""
 
 
-def build_tailored_result(
-    profile: MasterProfile,
-    match: MatchResult,
-) -> TailoredCvResult:
-    content = generate_tailored_profile(profile, match)
-    result = TailoredCvResult(
-        initial_match_score=match.initial_match_score,
-        matched_keywords=match.keyword_match.matched,
-        missing_keywords=match.keyword_match.missing,
-        matched_bullets=match.matched_bullets,
-        content=content,
-        summary_source=profile.summary,
-        summary_evidence=match.summary_evidence,
-    )
-    return result
-
-
-def _contact_line(pii: PIIProfile) -> str:
-    values = [
-        pii.email,
-        pii.phone,
-        pii.location_text,
-        pii.linkedin_url,
-        pii.portfolio_url,
-        pii.github_url,
+def _contact_items(personal: DatosPersonales) -> list[str]:
+    items = [
+        _clean(personal.email),
+        _clean(personal.telefono),
+        _clean(personal.ubicacion),
+        _clean(personal.linkedin),
+        _clean(personal.github),
+        _clean(personal.portafolio),
     ]
-    result = " | ".join(value for value in values if value)
-    return result
+    items = [item for item in items if item]
+    for extra in personal.otros:
+        label = _clean(extra.etiqueta)
+        value = _clean(extra.valor)
+        if label and value:
+            items.append(f"{label}: {value}")
+        elif value or label:
+            items.append(value or label)
+    return items
 
 
-def _experience_heading(experience: TailoredExperience) -> str:
-    values = [experience.role, experience.company]
-    if experience.industry:
-        values.append(experience.industry)
-    dates = " - ".join(value for value in (experience.start_date, experience.end_date) if value)
-    if dates:
-        values.append(dates)
-    elif experience.is_current:
-        values.append("Actual")
-    result = " | ".join(values)
-    return result
+def _experience_heading(experience: Experiencia) -> str:
+    values = [
+        _clean(experience.puesto),
+        _clean(experience.empresa),
+        _clean(experience.ubicacion),
+    ]
+    start = _clean(experience.fecha_inicio)
+    end = _clean(experience.fecha_fin)
+    if start and end:
+        dates = f"{start} - {end}"
+    elif start:
+        dates = f"{start} - Actual" if experience.actual else start
+    elif end:
+        dates = end
+    elif experience.actual:
+        dates = "Actual"
+    else:
+        dates = ""
+    values.append(dates)
+    return " | ".join(value for value in values if value)
 
 
-def _education_text(education: Education) -> str:
-    values = [education.degree, education.field, education.institution]
-    years = " - ".join(
-        str(value) for value in (education.start_year, education.end_year) if value is not None
+def _education_heading(education: Educacion) -> str:
+    values = [
+        _clean(education.institucion),
+        _clean(education.titulo),
+        _clean(education.area),
+    ]
+    start = _clean(education.fecha_inicio)
+    end = _clean(education.fecha_fin)
+    if start and end:
+        values.append(f"{start} - {end}")
+    elif start or end:
+        values.append(start or end)
+    return " | ".join(value for value in values if value)
+
+
+def _certification_heading(certification: Certificacion) -> str:
+    return " | ".join(
+        value
+        for value in (
+            _clean(certification.nombre),
+            _clean(certification.emisor),
+            _clean(certification.fecha),
+        )
+        if value
     )
-    if years:
-        values.append(years)
-    result = " | ".join(value for value in values if value)
-    return result
 
 
-def _certification_text(certification: Certification) -> str:
-    return certification.name
-
-
-def _project_text(project: Project) -> str:
-    lines = [project.name]
-    if project.description:
-        lines.append(project.description)
-    lines.extend(project.highlights)
-    if project.tech_stack:
-        lines.append(", ".join(project.tech_stack))
-    lines.extend(_project_link_text(link.label, str(link.url)) for link in project.links)
-    result = "\n".join(lines)
-    return result
-
-
-def _project_link_text(label: str, url: str) -> str:
-    return f"{label}: {url}"
-
-
-def _add_docx_hyperlink(paragraph: Paragraph, url: str, text: str) -> None:
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-    from docx.opc.constants import RELATIONSHIP_TYPE
-
-    relationship_id = paragraph.part.relate_to(
-        url,
-        RELATIONSHIP_TYPE.HYPERLINK,
-        is_external=True,
+def _language_text(language: Idioma) -> str:
+    return " | ".join(
+        value
+        for value in (_clean(language.idioma), _clean(language.nivel))
+        if value
     )
-    hyperlink = OxmlElement("w:hyperlink")
-    hyperlink.set(qn("r:id"), relationship_id)
-
-    run = OxmlElement("w:r")
-    run_properties = OxmlElement("w:rPr")
-    color = OxmlElement("w:color")
-    color.set(qn("w:val"), "0563C1")
-    underline = OxmlElement("w:u")
-    underline.set(qn("w:val"), "single")
-    run_properties.extend((color, underline))
-    run.append(run_properties)
-
-    text_element = OxmlElement("w:t")
-    text_element.text = text
-    run.append(text_element)
-    hyperlink.append(run)
-    paragraph._p.append(hyperlink)
 
 
-def _language_text(language: Language) -> str:
-    values = [language.language, language.proficiency]
-    result = " | ".join(value for value in values if value)
-    return result
+def _experience_has_content(experience: Experiencia) -> bool:
+    return bool(
+        _experience_heading(experience)
+        or experience.logros
+        or experience.tecnologias
+    )
 
 
-def render_one_column_html(
-    content: TailoredProfile,
-    pii: PIIProfile,
-) -> str:
-    sections: list[str] = []
-    name = escape(pii.full_name)
-    sections.append(f"<h1>{name}</h1>")
-    if content.headline:
-        sections.append(f"<h2>{escape(content.headline)}</h2>")
-    contact = _contact_line(pii)
+def _education_has_content(education: Educacion) -> bool:
+    return bool(_education_heading(education) or education.detalles)
+
+
+def _certification_has_content(certification: Certificacion) -> bool:
+    return bool(_certification_heading(certification) or certification.detalles)
+
+
+def _additional_has_content(section: SeccionAdicional) -> bool:
+    return bool(_clean(section.titulo) or section.contenido)
+
+
+def render_cv_html(cv: MasterCV) -> str:
+    """Renderiza el JSON Maestro/adaptado completo sin filtros ni truncados."""
+    personal = cv.datos_personales
+    parts: list[str] = []
+
+    name = _clean(personal.nombre_completo)
+    if name:
+        parts.append(f"<h1>{escape(name)}</h1>")
+    headline = _clean(personal.titular)
+    if headline:
+        parts.append(f'<p class="headline">{escape(headline)}</p>')
+    contact = _contact_items(personal)
     if contact:
-        sections.append(f"<p>{escape(contact)}</p>")
-    if content.summary:
-        sections.append(
-            f"<section><h2>Resumen</h2><p>{escape(content.summary)}</p></section>"
-        )
-    if content.skills:
-        sections.append(
-            "<section><h2>Habilidades</h2><p>"
-            + escape(", ".join(content.skills))
-            + "</p></section>"
+        parts.append(
+            '<ul class="contact">'
+            + "".join(f"<li>{escape(item)}</li>" for item in contact)
+            + "</ul>"
         )
 
-    if content.experiences:
-        lines = ["<section><h2>Experiencia</h2>"]
-        for experience in content.experiences:
-            lines.append(f"<h3>{escape(_experience_heading(experience))}</h3><ul>")
-            lines.extend(f"<li>{escape(bullet)}</li>" for bullet in experience.bullets)
-            lines.append("</ul>")
-        lines.append("</section>")
-        sections.append("".join(lines))
-
-    if content.education:
-        lines = ["<section><h2>Educación</h2><ul>"]
-        lines.extend(f"<li>{escape(_education_text(item))}</li>" for item in content.education)
-        lines.append("</ul></section>")
-        sections.append("".join(lines))
-
-    if content.certifications:
-        lines = ["<section><h2>Certificaciones</h2><ul>"]
-        lines.extend(
-            f"<li>{escape(_certification_text(item))}</li>"
-            for item in content.certifications
+    summary = _clean(cv.resumen)
+    if summary:
+        parts.append(
+            f"<section><h2>Resumen</h2><p>{escape(summary)}</p></section>"
         )
-        lines.append("</ul></section>")
-        sections.append("".join(lines))
 
-    if content.projects:
-        lines = ["<section><h2>Proyectos</h2>"]
-        for project in content.projects:
-            lines.append(f"<h3>{escape(project.name)}</h3>")
-            if project.description:
-                lines.append(f"<p>{escape(project.description)}</p>")
-            if project.highlights:
-                lines.append("<ul>")
-                lines.extend(
-                    f"<li>{escape(highlight)}</li>" for highlight in project.highlights
+    experiences = [item for item in cv.experiencia if _experience_has_content(item)]
+    if experiences:
+        blocks = ["<section><h2>Experiencia</h2>"]
+        for experience in experiences:
+            heading = _experience_heading(experience)
+            if heading:
+                blocks.append(f"<h3>{escape(heading)}</h3>")
+            else:
+                blocks.append("<h3>Experiencia</h3>")
+            if experience.logros:
+                blocks.append(
+                    "<ul>"
+                    + "".join(f"<li>{escape(bullet)}</li>" for bullet in experience.logros)
+                    + "</ul>"
                 )
-                lines.append("</ul>")
-            if project.tech_stack:
-                lines.append(
-                    f"<p>{escape(', '.join(project.tech_stack))}</p>"
+            if experience.tecnologias:
+                blocks.append(
+                    '<p class="tech"><strong>Tecnologías:</strong> '
+                    + escape(", ".join(experience.tecnologias))
+                    + "</p>"
                 )
-            if project.links:
-                lines.append("<ul>")
-                lines.extend(
-                    (
-                        f'<li><a href="{escape(str(link.url), quote=True)}">'
-                        f"{escape(_project_link_text(link.label, str(link.url)))}</a></li>"
+        blocks.append("</section>")
+        parts.append("".join(blocks))
+
+    education_items = [item for item in cv.educacion if _education_has_content(item)]
+    if education_items:
+        blocks = ["<section><h2>Educación</h2>"]
+        for education in education_items:
+            heading = _education_heading(education)
+            if heading:
+                blocks.append(f"<p><strong>{escape(heading)}</strong></p>")
+            if education.detalles:
+                blocks.append(
+                    "<ul>"
+                    + "".join(f"<li>{escape(detail)}</li>" for detail in education.detalles)
+                    + "</ul>"
+                )
+        blocks.append("</section>")
+        parts.append("".join(blocks))
+
+    if cv.habilidades:
+        parts.append(
+            "<section><h2>Habilidades</h2>"
+            + "<ul class=\"inline-list\">"
+            + "".join(f"<li>{escape(skill)}</li>" for skill in cv.habilidades)
+            + "</ul></section>"
+        )
+
+    if cv.idiomas:
+        parts.append(
+            "<section><h2>Idiomas</h2><ul>"
+            + "".join(f"<li>{escape(_language_text(item))}</li>" for item in cv.idiomas)
+            + "</ul></section>"
+        )
+
+    certification_items = [
+        item for item in cv.certificaciones if _certification_has_content(item)
+    ]
+    if certification_items:
+        blocks = ["<section><h2>Certificaciones</h2>"]
+        for certification in certification_items:
+            heading = _certification_heading(certification)
+            if heading:
+                blocks.append(f"<p><strong>{escape(heading)}</strong></p>")
+            if certification.detalles:
+                blocks.append(
+                    "<ul>"
+                    + "".join(
+                        f"<li>{escape(detail)}</li>" for detail in certification.detalles
                     )
-                    for link in project.links
+                    + "</ul>"
                 )
-                lines.append("</ul>")
-        lines.append("</section>")
-        sections.append("".join(lines))
+        blocks.append("</section>")
+        parts.append("".join(blocks))
 
-    if content.languages:
-        lines = ["<section><h2>Idiomas</h2><ul>"]
-        lines.extend(
-            f"<li>{escape(_language_text(language))}</li>"
-            for language in content.languages
-        )
-        lines.append("</ul></section>")
-        sections.append("".join(lines))
+    for section in cv.secciones_adicionales:
+        if not _additional_has_content(section):
+            continue
+        blocks = ["<section>"]
+        title = _clean(section.titulo)
+        if title:
+            blocks.append(f"<h2>{escape(title)}</h2>")
+        if section.contenido:
+            blocks.append(
+                "<ul>"
+                + "".join(f"<li>{escape(line)}</li>" for line in section.contenido)
+                + "</ul>"
+            )
+        blocks.append("</section>")
+        parts.append("".join(blocks))
 
-    body = "".join(sections)
-    html = (
-        "<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\">"
-        "<style>body{max-width:800px;margin:0 auto;font-family:Arial,sans-serif}"
-        "section{display:block}h1,h2,h3{break-after:avoid}"
-        "</style></head>"
-        f"<body>{body}</body></html>"
+    css = """
+@page { size: A4; margin: 14mm 15mm; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: "DejaVu Sans", Arial, sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.38;
+  color: #141414;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  hyphens: manual;
+}
+h1 { font-size: 20pt; margin: 0 0 2mm; line-height: 1.15; }
+.headline { font-size: 12pt; font-weight: 600; margin: 0 0 2mm; }
+h2 {
+  font-size: 12pt;
+  margin: 5mm 0 1.5mm;
+  padding-bottom: 1mm;
+  border-bottom: 1px solid #555;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+h3 { font-size: 10.8pt; margin: 3mm 0 1mm; break-after: avoid; page-break-after: avoid; }
+section { display: block; }
+p { margin: 0 0 1.5mm; }
+ul { margin: 0 0 1.5mm; padding-left: 5.5mm; }
+li { margin: 0 0 0.8mm; orphans: 2; widows: 2; }
+.contact { list-style: none; padding: 0; margin: 0 0 2mm; }
+.contact li { display: inline; margin-right: 3mm; }
+.inline-list { list-style: disc; }
+.tech { font-size: 9.8pt; }
+"""
+    return (
+        '<!doctype html><html lang="es"><head><meta charset="utf-8">'
+        '<title>CV</title>'
+        f"<style>{css}</style></head>"
+        f"<body>{''.join(parts)}</body></html>"
     )
-    return html
 
 
-def render_plain_text(content: TailoredProfile, pii: PIIProfile) -> str:
-    lines = [pii.full_name]
-    if content.headline:
-        lines.append(content.headline)
-    contact = _contact_line(pii)
+def render_plain_text(cv: MasterCV) -> str:
+    personal = cv.datos_personales
+    lines: list[str] = []
+    name = _clean(personal.nombre_completo)
+    if name:
+        lines.append(name)
+    if _clean(personal.titular):
+        lines.append(_clean(personal.titular))
+    contact = _contact_items(personal)
     if contact:
-        lines.append(contact)
-    if content.summary:
-        lines.extend(["Resumen", content.summary])
-    if content.skills:
-        lines.extend(["Habilidades", ", ".join(content.skills)])
-    if content.experiences:
+        lines.append(" | ".join(contact))
+    if _clean(cv.resumen):
+        lines.extend(["Resumen", _clean(cv.resumen)])
+    experiences = [item for item in cv.experiencia if _experience_has_content(item)]
+    if experiences:
         lines.append("Experiencia")
-        for experience in content.experiences:
+        for experience in experiences:
             lines.append(_experience_heading(experience))
-            lines.extend(f"- {bullet}" for bullet in experience.bullets)
-    if content.education:
-        lines.extend(["Educación", *[_education_text(item) for item in content.education]])
-    if content.certifications:
-        lines.extend(
-            [
-                "Certificaciones",
-                *[_certification_text(item) for item in content.certifications],
-            ]
+            lines.extend(f"- {bullet}" for bullet in experience.logros)
+            if experience.tecnologias:
+                lines.append(f"Tecnologías: {', '.join(experience.tecnologias)}")
+    education_items = [item for item in cv.educacion if _education_has_content(item)]
+    if education_items:
+        lines.append("Educación")
+        for education in education_items:
+            lines.append(_education_heading(education))
+            lines.extend(f"- {detail}" for detail in education.detalles)
+    if cv.habilidades:
+        lines.extend(["Habilidades", ", ".join(cv.habilidades)])
+    if cv.idiomas:
+        lines.append("Idiomas")
+        lines.extend(_language_text(item) for item in cv.idiomas)
+    certification_items = [
+        item for item in cv.certificaciones if _certification_has_content(item)
+    ]
+    if certification_items:
+        lines.append("Certificaciones")
+        for certification in certification_items:
+            lines.append(_certification_heading(certification))
+            lines.extend(f"- {detail}" for detail in certification.detalles)
+    for section in cv.secciones_adicionales:
+        if not _additional_has_content(section):
+            continue
+        lines.append(_clean(section.titulo))
+        lines.extend(f"- {line}" for line in section.contenido)
+    return "\n".join(lines)
+
+
+_WEASYPRINT_HTML = None
+_WEASYPRINT_CHECKED = False
+
+
+def _get_weasyprint_html():
+    global _WEASYPRINT_HTML, _WEASYPRINT_CHECKED
+    if not _WEASYPRINT_CHECKED:
+        try:
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                from weasyprint import HTML
+        except Exception:
+            _WEASYPRINT_HTML = None
+        else:
+            _WEASYPRINT_HTML = HTML
+        _WEASYPRINT_CHECKED = True
+    return _WEASYPRINT_HTML
+
+
+def generate_pdf_bytes(cv: MasterCV) -> bytes:
+    """Genera el PDF desde el HTML; si faltan bibliotecas nativas usa ReportLab."""
+    weasyprint_html = _get_weasyprint_html()
+    if weasyprint_html is not None:
+        try:
+            return weasyprint_html(string=render_cv_html(cv)).write_pdf()
+        except Exception:
+            pass
+    return _generate_pdf_reportlab(cv)
+
+
+def _generate_pdf_reportlab(cv: MasterCV) -> bytes:
+    """Fallback portable (sin GTK) que conserva todo el contenido y pagina solo."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+
+    buffer = BytesIO()
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        leftMargin=15 * mm,
+        rightMargin=15 * mm,
+        topMargin=14 * mm,
+        bottomMargin=14 * mm,
+        title="CV",
+    )
+
+    def safe(text: str) -> str:
+        return escape(text, quote=False).replace("\n", "<br/>")
+
+    body_style = ParagraphStyle(
+        "CvBody",
+        fontName="Helvetica",
+        fontSize=10.5,
+        leading=14,
+        spaceAfter=3,
+        splitLongWords=1,
+    )
+    name_style = ParagraphStyle(
+        "CvName",
+        parent=body_style,
+        fontName="Helvetica-Bold",
+        fontSize=20,
+        leading=23,
+        spaceAfter=3,
+    )
+    headline_style = ParagraphStyle(
+        "CvHeadline",
+        parent=body_style,
+        fontName="Helvetica-Bold",
+        fontSize=12,
+        leading=15,
+        spaceAfter=3,
+    )
+    contact_style = ParagraphStyle(
+        "CvContact",
+        parent=body_style,
+        fontSize=9.5,
+        leading=12,
+        spaceAfter=4,
+    )
+    section_style = ParagraphStyle(
+        "CvSection",
+        parent=body_style,
+        fontName="Helvetica-Bold",
+        fontSize=12,
+        leading=15,
+        spaceBefore=8,
+        spaceAfter=3,
+        keepWithNext=1,
+    )
+    entry_style = ParagraphStyle(
+        "CvEntry",
+        parent=body_style,
+        fontName="Helvetica-Bold",
+        fontSize=10.8,
+        leading=14,
+        spaceBefore=4,
+        spaceAfter=2,
+        keepWithNext=1,
+    )
+    bullet_style = ParagraphStyle(
+        "CvBullet",
+        parent=body_style,
+        leftIndent=12,
+        bulletIndent=3,
+        spaceAfter=1.5,
+    )
+
+    story: list[object] = []
+    personal = cv.datos_personales
+    if _clean(personal.nombre_completo):
+        story.append(Paragraph(safe(_clean(personal.nombre_completo)), name_style))
+    if _clean(personal.titular):
+        story.append(Paragraph(safe(_clean(personal.titular)), headline_style))
+    contact = _contact_items(personal)
+    if contact:
+        story.append(Paragraph(safe(" | ".join(contact)), contact_style))
+    if _clean(cv.resumen):
+        story.append(Paragraph("Resumen", section_style))
+        story.append(Paragraph(safe(_clean(cv.resumen)), body_style))
+
+    experiences = [item for item in cv.experiencia if _experience_has_content(item)]
+    if experiences:
+        story.append(Paragraph("Experiencia", section_style))
+        for experience in experiences:
+            heading = _experience_heading(experience)
+            if heading:
+                story.append(Paragraph(safe(heading), entry_style))
+            for bullet in experience.logros:
+                story.append(
+                    Paragraph(safe(bullet), bullet_style, bulletText="•")
+                )
+            if experience.tecnologias:
+                story.append(
+                    Paragraph(
+                        f"<b>Tecnologías:</b> {safe(', '.join(experience.tecnologias))}",
+                        body_style,
+                    )
+                )
+
+    education_items = [item for item in cv.educacion if _education_has_content(item)]
+    if education_items:
+        story.append(Paragraph("Educación", section_style))
+        for education in education_items:
+            heading = _education_heading(education)
+            if heading:
+                story.append(Paragraph(safe(heading), body_style))
+            for detail in education.detalles:
+                story.append(
+                    Paragraph(safe(detail), bullet_style, bulletText="•")
+                )
+
+    if cv.habilidades:
+        story.append(Paragraph("Habilidades", section_style))
+        story.append(
+            Paragraph(safe(", ".join(cv.habilidades)), body_style)
         )
-    if content.projects:
-        lines.extend(["Proyectos", *[_project_text(item) for item in content.projects]])
-    if content.languages:
-        lines.extend(["Idiomas", *[_language_text(item) for item in content.languages]])
-    text = "\n".join(lines)
-    return text
+
+    if cv.idiomas:
+        story.append(Paragraph("Idiomas", section_style))
+        for language in cv.idiomas:
+            story.append(Paragraph(safe(_language_text(language)), bullet_style))
+
+    certification_items = [
+        item for item in cv.certificaciones if _certification_has_content(item)
+    ]
+    if certification_items:
+        story.append(Paragraph("Certificaciones", section_style))
+        for certification in certification_items:
+            heading = _certification_heading(certification)
+            if heading:
+                story.append(Paragraph(safe(heading), body_style))
+            for detail in certification.detalles:
+                story.append(
+                    Paragraph(safe(detail), bullet_style, bulletText="•")
+                )
+
+    for section in cv.secciones_adicionales:
+        if not _additional_has_content(section):
+            continue
+        title = _clean(section.titulo)
+        if title:
+            story.append(Paragraph(safe(title), section_style))
+        for line in section.contenido:
+            story.append(Paragraph(safe(line), bullet_style, bulletText="•"))
+
+    if len(story) == 1:
+        story.append(Spacer(1, 4))
+    document.build(story)
+    return buffer.getvalue()
 
 
-def generate_pdf_bytes(result: TailoredCvResult, pii: PIIProfile) -> bytes:
-    from weasyprint import HTML
-
-    html = render_one_column_html(result.content, pii)
-    pdf_data = HTML(string=html).write_pdf()
-    return pdf_data
-
-
-def generate_docx_bytes(result: TailoredCvResult, pii: PIIProfile) -> bytes:
+def generate_docx_bytes(cv: MasterCV) -> bytes:
     from docx import Document
 
     document = Document()
-    document.add_heading(pii.full_name, level=0)
-    if result.content.headline:
-        document.add_heading(result.content.headline, level=1)
-    contact = _contact_line(pii)
+    personal = cv.datos_personales
+    name = _clean(personal.nombre_completo)
+    if name:
+        document.add_heading(name, level=0)
+    headline = _clean(personal.titular)
+    if headline:
+        document.add_heading(headline, level=1)
+    contact = _contact_items(personal)
     if contact:
-        document.add_paragraph(contact)
+        document.add_paragraph(" | ".join(contact))
 
-    content = result.content
-    if content.summary:
+    summary = _clean(cv.resumen)
+    if summary:
         document.add_heading("Resumen", level=1)
-        document.add_paragraph(content.summary)
-    if content.skills:
-        document.add_heading("Habilidades", level=1)
-        document.add_paragraph(", ".join(content.skills))
-    if content.experiences:
+        document.add_paragraph(summary)
+
+    experiences = [item for item in cv.experiencia if _experience_has_content(item)]
+    if experiences:
         document.add_heading("Experiencia", level=1)
-        for experience in content.experiences:
-            document.add_heading(_experience_heading(experience), level=2)
-            for bullet in experience.bullets:
+        for experience in experiences:
+            heading = _experience_heading(experience)
+            if heading:
+                document.add_heading(heading, level=2)
+            for bullet in experience.logros:
                 document.add_paragraph(bullet, style="List Bullet")
-    if content.education:
+            if experience.tecnologias:
+                document.add_paragraph(f"Tecnologías: {', '.join(experience.tecnologias)}")
+
+    education_items = [item for item in cv.educacion if _education_has_content(item)]
+    if education_items:
         document.add_heading("Educación", level=1)
-        for education in content.education:
-            document.add_paragraph(_education_text(education))
-    if content.certifications:
-        document.add_heading("Certificaciones", level=1)
-        for certification in content.certifications:
-            document.add_paragraph(_certification_text(certification))
-    if content.projects:
-        document.add_heading("Proyectos", level=1)
-        for project in content.projects:
-            document.add_heading(project.name, level=2)
-            if project.description:
-                document.add_paragraph(project.description)
-            for highlight in project.highlights:
-                document.add_paragraph(highlight, style="List Bullet")
-            if project.tech_stack:
-                document.add_paragraph(", ".join(project.tech_stack))
-            if project.links:
-                paragraph = document.add_paragraph()
-                for index, link in enumerate(project.links):
-                    if index:
-                        paragraph.add_run(" | ")
-                    _add_docx_hyperlink(
-                        paragraph,
-                        str(link.url),
-                        _project_link_text(link.label, str(link.url)),
-                    )
-    if content.languages:
+        for education in education_items:
+            heading = _education_heading(education)
+            if heading:
+                document.add_paragraph(heading)
+            for detail in education.detalles:
+                document.add_paragraph(detail, style="List Bullet")
+
+    if cv.habilidades:
+        document.add_heading("Habilidades", level=1)
+        document.add_paragraph(", ".join(cv.habilidades))
+
+    if cv.idiomas:
         document.add_heading("Idiomas", level=1)
-        for language in content.languages:
+        for language in cv.idiomas:
             document.add_paragraph(_language_text(language))
+
+    certification_items = [
+        item for item in cv.certificaciones if _certification_has_content(item)
+    ]
+    if certification_items:
+        document.add_heading("Certificaciones", level=1)
+        for certification in certification_items:
+            heading = _certification_heading(certification)
+            if heading:
+                document.add_paragraph(heading)
+            for detail in certification.detalles:
+                document.add_paragraph(detail, style="List Bullet")
+
+    for section in cv.secciones_adicionales:
+        if not _additional_has_content(section):
+            continue
+        title = _clean(section.titulo)
+        if title:
+            document.add_heading(title, level=1)
+        for line in section.contenido:
+            document.add_paragraph(line, style="List Bullet")
 
     output = BytesIO()
     document.save(output)
-    data = output.getvalue()
-    return data
+    return output.getvalue()

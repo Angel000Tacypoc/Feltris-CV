@@ -6,7 +6,9 @@ const DEFAULT_API_URL =
     : "http://127.0.0.1:8000";
 const DATABASE_NAME = "folio-ats-local";
 const DATABASE_VERSION = 1;
-const PROFILE_KEY = "master";
+const USERS_STORAGE_KEY = "folio-ats-users";
+const ACTIVE_USER_KEY = "folio-ats-active-user";
+const LEGACY_PROFILE_KEY = "master";
 
 const elements = {
   analysisForm: document.querySelector("#analysis-form"),
@@ -18,6 +20,8 @@ const elements = {
   profileFile: document.querySelector("#profile-file"),
   profileJson: document.querySelector("#profile-json"),
   profileState: document.querySelector("#profile-state"),
+  profileUserSelect: document.querySelector("#profile-user-select"),
+  addProfileUser: document.querySelector("#add-profile-user"),
   cvDocxFile: document.querySelector("#cv-docx-file"),
   cvImportState: document.querySelector("#cv-import-state"),
   cvImportReview: document.querySelector("#cv-import-review"),
@@ -25,15 +29,13 @@ const elements = {
   jobDocxFile: document.querySelector("#job-docx-file"),
   jobImportState: document.querySelector("#job-import-state"),
   profileHeadline: document.querySelector("#profile-headline"),
-  profileYears: document.querySelector("#profile-years"),
   profileSummary: document.querySelector("#profile-summary"),
-  profileIndustry: document.querySelector("#profile-industry"),
   profileSkills: document.querySelector("#profile-skills"),
   experiencesList: document.querySelector("#experiences-list"),
   educationList: document.querySelector("#education-list"),
   certificationsList: document.querySelector("#certifications-list"),
-  projectsList: document.querySelector("#projects-list"),
   languagesList: document.querySelector("#languages-list"),
+  additionalList: document.querySelector("#additional-list"),
   saveProfileButton: document.querySelector("#save-profile-button"),
   clearProfileButton: document.querySelector("#clear-profile-button"),
   applyProfileJsonButton: document.querySelector("#apply-profile-json"),
@@ -60,12 +62,11 @@ const elements = {
   summaryText: document.querySelector("#summary-text"),
   summarySource: document.querySelector("#summary-source"),
   summarySourceLabel: document.querySelector("#summary-source-label"),
-  summaryEvidencePanel: document.querySelector("#summary-evidence-panel"),
-  summaryEvidence: document.querySelector("#summary-evidence"),
   summaryEmpty: document.querySelector("#summary-empty"),
   achievementList: document.querySelector("#achievement-list"),
   achievementsEmpty: document.querySelector("#achievements-empty"),
   selectedCount: document.querySelector("#selected-count"),
+  adaptedJson: document.querySelector("#adapted-json"),
   exportButton: document.querySelector("#export-button"),
   fullName: document.querySelector("#full-name"),
   email: document.querySelector("#email"),
@@ -84,106 +85,366 @@ const elements = {
 const state = {
   profile: null,
   result: null,
-  selectedBullets: new Set(),
   entrySequence: 0,
+  otros: [],
+};
+
+function createId() {
+  if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+const TOP_LEVEL_KEYS = [
+  "datos_personales",
+  "resumen",
+  "experiencia",
+  "educacion",
+  "habilidades",
+  "idiomas",
+  "certificaciones",
+  "secciones_adicionales",
+];
+const PERSONAL_FIELDS = [
+  "nombre_completo",
+  "titular",
+  "email",
+  "telefono",
+  "ubicacion",
+  "linkedin",
+  "github",
+  "portafolio",
+];
+const PERSONAL_KEYS = new Set([...PERSONAL_FIELDS, "otros"]);
+const ENTRY_FIELDS = {
+  experiencia: {
+    id: "id",
+    strings: [
+      "puesto",
+      "empresa",
+      "ubicacion",
+      "fecha_inicio",
+      "fecha_fin",
+    ],
+    booleans: ["actual"],
+    lists: ["logros", "tecnologias"],
+  },
+  educacion: {
+    id: "id",
+    strings: ["institucion", "titulo", "area", "fecha_inicio", "fecha_fin"],
+    booleans: [],
+    lists: ["detalles"],
+  },
+  certificaciones: {
+    id: "id",
+    strings: ["nombre", "emisor", "fecha"],
+    booleans: [],
+    lists: ["detalles"],
+  },
+  idiomas: {
+    id: null,
+    strings: ["idioma", "nivel"],
+    booleans: [],
+    lists: [],
+  },
+  secciones_adicionales: {
+    id: "id",
+    strings: ["titulo"],
+    booleans: [],
+    lists: ["contenido"],
+  },
 };
 
 const entryDefinitions = {
-  experience: {
+  experiencia: {
     label: "Experiencia",
     list: elements.experiencesList,
+    key: "experiencia",
     addButton: document.querySelector("#add-experience"),
     fields: [
-      { name: "role", label: "Puesto", required: true, maxLength: 180 },
-      { name: "company", label: "Empresa", required: true, maxLength: 180 },
-      { name: "industry", label: "Industria", maxLength: 120 },
-      { name: "start_date", label: "Fecha de inicio", date: true, hint: "Selecciona día, mes y año." },
-      { name: "end_date", label: "Fecha de término", date: true, hint: "Selecciona día, mes y año." },
-      { name: "bullets", label: "Logros y responsabilidades", multiline: true, fullWidth: true },
-      { name: "skills_used", label: "Habilidades usadas", placeholder: "Python, liderazgo" },
-    ],
-  },
-  education: {
-    label: "Educación",
-    list: elements.educationList,
-    addButton: document.querySelector("#add-education"),
-    fields: [
-      { name: "institution", label: "Institución", required: true, maxLength: 180 },
-      { name: "degree", label: "Título", maxLength: 180 },
-      { name: "field", label: "Área de estudio", maxLength: 160 },
-      { name: "start_year", label: "Año de inicio", number: true, min: 1900, max: 2100 },
-      { name: "end_year", label: "Año de término", number: true, min: 1900, max: 2100 },
-    ],
-  },
-  certification: {
-    label: "Certificación",
-    list: elements.certificationsList,
-    addButton: document.querySelector("#add-certification"),
-    fields: [
-      { name: "name", label: "Nombre", required: true, maxLength: 180 },
-    ],
-  },
-  project: {
-    label: "Proyecto",
-    list: elements.projectsList,
-    addButton: document.querySelector("#add-project"),
-    fields: [
-      { name: "name", label: "Nombre del proyecto", required: true, maxLength: 180 },
-      { name: "description", label: "Descripción", multiline: true, fullWidth: true },
-      { name: "highlights", label: "Resultados o aportes", multiline: true, fullWidth: true },
-      { name: "tech_stack", label: "Tecnologías", placeholder: "Python, PostgreSQL" },
+      { name: "puesto", label: "Puesto" },
+      { name: "empresa", label: "Empresa" },
+      { name: "ubicacion", label: "Ubicación" },
+      { name: "fecha_inicio", label: "Fecha de inicio", placeholder: "Ej. ene 2021" },
+      { name: "fecha_fin", label: "Fecha de término", placeholder: "Ej. dic 2023" },
+      { name: "tecnologias", label: "Tecnologías", placeholder: "Python, SQL" },
       {
-        name: "links",
-        label: "Enlaces a proyectos o redes",
+        name: "logros",
+        label: "Logros y responsabilidades (uno por línea)",
         multiline: true,
         fullWidth: true,
-        hint: "Un enlace por línea: GitHub | https://github.com/usuario/proyecto. También puedes pegar solo la URL.",
       },
     ],
   },
-  language: {
-    label: "Idioma",
-    list: elements.languagesList,
-    addButton: document.querySelector("#add-language"),
+  educacion: {
+    label: "Educación",
+    list: elements.educationList,
+    key: "educacion",
+    addButton: document.querySelector("#add-education"),
     fields: [
-      { name: "language", label: "Idioma", required: true, maxLength: 100 },
-      { name: "proficiency", label: "Nivel", placeholder: "Ej. Intermedio", maxLength: 100 },
+      { name: "institucion", label: "Institución" },
+      { name: "titulo", label: "Título" },
+      { name: "area", label: "Área de estudio" },
+      { name: "fecha_inicio", label: "Fecha de inicio" },
+      { name: "fecha_fin", label: "Fecha de término" },
+      {
+        name: "detalles",
+        label: "Detalles (uno por línea)",
+        multiline: true,
+        fullWidth: true,
+      },
     ],
   },
-};
-
-const allowedProfileFields = new Set([
-  "headline",
-  "summary",
-  "years_of_experience",
-  "primary_industry",
-  "skills",
-  "experiences",
-  "education",
-  "certifications",
-  "projects",
-  "languages",
-]);
-const allowedEntryFields = {
-  experience: new Set([
-    "id",
-    "role",
-    "company",
-    "industry",
-    "start_date",
-    "end_date",
-    "is_current",
-    "bullets",
-    "skills_used",
-  ]),
-  education: new Set(["id", "institution", "degree", "field", "start_year", "end_year"]),
-  certification: new Set(["name"]),
-  project: new Set(["id", "name", "description", "highlights", "tech_stack", "links"]),
-  language: new Set(["language", "proficiency"]),
+  certificaciones: {
+    label: "Certificación",
+    list: elements.certificationsList,
+    key: "certificaciones",
+    addButton: document.querySelector("#add-certification"),
+    fields: [
+      { name: "nombre", label: "Nombre" },
+      { name: "emisor", label: "Emisor" },
+      { name: "fecha", label: "Fecha" },
+      {
+        name: "detalles",
+        label: "Detalles (uno por línea)",
+        multiline: true,
+        fullWidth: true,
+      },
+    ],
+  },
+  idiomas: {
+    label: "Idioma",
+    list: elements.languagesList,
+    key: "idiomas",
+    addButton: document.querySelector("#add-language"),
+    fields: [
+      { name: "idioma", label: "Idioma" },
+      { name: "nivel", label: "Nivel", placeholder: "Ej. Intermedio B2" },
+    ],
+  },
+  secciones_adicionales: {
+    label: "Sección adicional",
+    list: elements.additionalList,
+    key: "secciones_adicionales",
+    addButton: document.querySelector("#add-additional"),
+    fields: [
+      { name: "titulo", label: "Título de la sección", placeholder: "Ej. Proyectos" },
+      {
+        name: "contenido",
+        label: "Contenido (una línea por elemento)",
+        multiline: true,
+        fullWidth: true,
+      },
+    ],
+  },
 };
 
 const savedApiUrl = localStorage.getItem("folio-ats-api-url");
 elements.apiBaseUrl.value = savedApiUrl || DEFAULT_API_URL;
+
+function cleanText(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+function cleanStringArray(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === "string" ? item.trim() : ""))
+    .filter(Boolean);
+}
+
+function splitList(value, separator = /[\n,;]+/) {
+  return String(value || "")
+    .split(separator)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function emptyProfile() {
+  return {
+    datos_personales: {
+      nombre_completo: null,
+      titular: null,
+      email: null,
+      telefono: null,
+      ubicacion: null,
+      linkedin: null,
+      github: null,
+      portafolio: null,
+      otros: [],
+    },
+    resumen: null,
+    experiencia: [],
+    educacion: [],
+    habilidades: [],
+    idiomas: [],
+    certificaciones: [],
+    secciones_adicionales: [],
+  };
+}
+
+function looksLegacyProfile(raw) {
+  return Boolean(
+    raw &&
+      typeof raw === "object" &&
+      !Array.isArray(raw) &&
+      !("datos_personales" in raw) &&
+      ("headline" in raw ||
+        "summary" in raw ||
+        "experiences" in raw ||
+        "skills" in raw ||
+        "languages" in raw),
+  );
+}
+
+function legacyYear(value) {
+  return value === null || value === undefined || value === "" ? null : String(value);
+}
+
+function convertLegacyProfile(raw) {
+  const profile = emptyProfile();
+  profile.resumen = cleanText(raw.summary);
+  profile.habilidades = cleanStringArray(raw.skills);
+  profile.experiencia = (Array.isArray(raw.experiences) ? raw.experiences : []).map(
+    (item) => ({
+      id: typeof item.id === "string" ? item.id : "",
+      puesto: cleanText(item.role),
+      empresa: cleanText(item.company),
+      ubicacion: null,
+      fecha_inicio: cleanText(item.start_date),
+      fecha_fin: cleanText(item.end_date),
+      actual: Boolean(item.is_current),
+      logros: cleanStringArray(item.bullets),
+      tecnologias: cleanStringArray(item.skills_used),
+    }),
+  );
+  profile.educacion = (Array.isArray(raw.education) ? raw.education : []).map(
+    (item) => ({
+      id: typeof item.id === "string" ? item.id : "",
+      institucion: cleanText(item.institution),
+      titulo: cleanText(item.degree),
+      area: cleanText(item.field),
+      fecha_inicio: legacyYear(item.start_year),
+      fecha_fin: legacyYear(item.end_year),
+      detalles: [],
+    }),
+  );
+  profile.idiomas = (Array.isArray(raw.languages) ? raw.languages : []).map((item) => ({
+    idioma: cleanText(item.language) || "",
+    nivel: cleanText(item.proficiency),
+  })).filter((item) => item.idioma);
+  profile.certificaciones = (Array.isArray(raw.certifications) ? raw.certifications : [])
+    .map((item) => ({
+      id: "",
+      nombre: cleanText(item.name) || "",
+      emisor: null,
+      fecha: null,
+      detalles: [],
+    }))
+    .filter((item) => item.nombre);
+  const projectLines = (Array.isArray(raw.projects) ? raw.projects : []).flatMap((item) => {
+      const lines = [];
+      if (cleanText(item.name)) lines.push(cleanText(item.name));
+      if (cleanText(item.description)) lines.push(cleanText(item.description));
+      lines.push(...cleanStringArray(item.highlights));
+      if (Array.isArray(item.tech_stack) && item.tech_stack.length) {
+        lines.push(item.tech_stack.join(", "));
+      }
+      if (Array.isArray(item.links)) {
+        item.links.forEach((link) => {
+          if (link?.label && link?.url) lines.push(`${link.label}: ${link.url}`);
+        });
+      }
+      return lines;
+    });
+  if (projectLines.length) {
+    profile.secciones_adicionales.push({
+      id: "",
+      titulo: "Proyectos",
+      contenido: projectLines,
+    });
+  }
+  profile.datos_personales.titular = cleanText(raw.headline);
+  return profile;
+}
+
+function normalizeProfile(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return emptyProfile();
+  if (looksLegacyProfile(raw)) return normalizeProfile(convertLegacyProfile(raw));
+  const profile = emptyProfile();
+  const personal =
+    raw.datos_personales && typeof raw.datos_personales === "object"
+      ? raw.datos_personales
+      : {};
+  PERSONAL_FIELDS.forEach((field) => {
+    profile.datos_personales[field] = cleanText(personal[field]);
+  });
+  profile.datos_personales.otros = Array.isArray(personal.otros)
+    ? personal.otros
+        .filter((item) => item && typeof item === "object")
+        .map((item) => ({
+          etiqueta: cleanText(item.etiqueta) || "",
+          valor: cleanText(item.valor) || "",
+        }))
+        .filter((item) => item.etiqueta || item.valor)
+    : [];
+  profile.resumen = cleanText(raw.resumen);
+  profile.habilidades = cleanStringArray(raw.habilidades);
+  profile.experiencia = (Array.isArray(raw.experiencia) ? raw.experiencia : []).map(
+    (item) => ({
+      id: typeof item?.id === "string" ? item.id : "",
+      puesto: cleanText(item?.puesto),
+      empresa: cleanText(item?.empresa),
+      ubicacion: cleanText(item?.ubicacion),
+      fecha_inicio: cleanText(item?.fecha_inicio),
+      fecha_fin: cleanText(item?.fecha_fin),
+      actual: Boolean(item?.actual),
+      logros: cleanStringArray(item?.logros),
+      tecnologias: cleanStringArray(item?.tecnologias),
+    }),
+  );
+  profile.educacion = (Array.isArray(raw.educacion) ? raw.educacion : []).map((item) => ({
+    id: typeof item?.id === "string" ? item.id : "",
+    institucion: cleanText(item?.institucion),
+    titulo: cleanText(item?.titulo),
+    area: cleanText(item?.area),
+    fecha_inicio: cleanText(item?.fecha_inicio),
+    fecha_fin: cleanText(item?.fecha_fin),
+    detalles: cleanStringArray(item?.detalles),
+  }));
+  profile.certificaciones = (
+    Array.isArray(raw.certificaciones) ? raw.certificaciones : []
+  )
+    .map((item) => ({
+      id: typeof item?.id === "string" ? item.id : "",
+      nombre: cleanText(item?.nombre) || "",
+      emisor: cleanText(item?.emisor),
+      fecha: cleanText(item?.fecha),
+      detalles: cleanStringArray(item?.detalles),
+    }))
+    .filter((item) => item.nombre);
+  profile.idiomas = (Array.isArray(raw.idiomas) ? raw.idiomas : [])
+    .map((item) => ({
+      idioma: cleanText(item?.idioma) || "",
+      nivel: cleanText(item?.nivel),
+    }))
+    .filter((item) => item.idioma);
+  profile.secciones_adicionales = (
+    Array.isArray(raw.secciones_adicionales) ? raw.secciones_adicionales : []
+  )
+    .map((item) => ({
+      id: typeof item?.id === "string" ? item.id : "",
+      titulo: cleanText(item?.titulo) || "",
+      contenido: cleanStringArray(item?.contenido),
+    }))
+    .filter((item) => item.titulo || item.contenido.length);
+  return profile;
+}
 
 function setStep(activeStep, completedSteps = []) {
   document.querySelectorAll(".step-item").forEach((item) => {
@@ -223,7 +484,6 @@ function getApiBaseUrl() {
   if (!["http:", "https:"].includes(parsedUrl.protocol)) {
     throw new Error("La URL de la API debe comenzar con http:// o https://.");
   }
-
   const baseUrl = parsedUrl.href.replace(/\/+$/, "");
   localStorage.setItem("folio-ats-api-url", baseUrl);
   return baseUrl;
@@ -233,7 +493,6 @@ function openDatabase() {
   if (!window.indexedDB) {
     return Promise.reject(new Error("Este navegador no permite guardar el historial local."));
   }
-
   return new Promise((resolve, reject) => {
     const request = window.indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
     request.onupgradeneeded = () => {
@@ -246,61 +505,135 @@ function openDatabase() {
       }
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("No se pudo abrir el almacenamiento local."));
-    request.onblocked = () => reject(new Error("Cierra otras pestañas de la aplicación e inténtalo de nuevo."));
+    request.onerror = () =>
+      reject(request.error || new Error("No se pudo abrir el almacenamiento local."));
+    request.onblocked = () =>
+      reject(new Error("Cierra otras pestañas de la aplicación e inténtalo de nuevo."));
   });
 }
 
 const database = openDatabase();
 
 function readRecord(storeName, key) {
-  return database.then((db) => new Promise((resolve, reject) => {
-    const transaction = db.transaction(storeName, "readonly");
-    const request = transaction.objectStore(storeName).get(key);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("No se pudo leer el almacenamiento local."));
-    transaction.onerror = () => reject(transaction.error || new Error("No se pudo leer el almacenamiento local."));
-  }));
+  return database.then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeName, "readonly");
+        const request = transaction.objectStore(storeName).get(key);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () =>
+          reject(request.error || new Error("No se pudo leer el almacenamiento local."));
+        transaction.onerror = () =>
+          reject(transaction.error || new Error("No se pudo leer el almacenamiento local."));
+      }),
+  );
 }
 
 function readAllRecords(storeName) {
-  return database.then((db) => new Promise((resolve, reject) => {
-    const transaction = db.transaction(storeName, "readonly");
-    const request = transaction.objectStore(storeName).getAll();
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("No se pudo leer el almacenamiento local."));
-    transaction.onerror = () => reject(transaction.error || new Error("No se pudo leer el almacenamiento local."));
-  }));
+  return database.then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeName, "readonly");
+        const request = transaction.objectStore(storeName).getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () =>
+          reject(request.error || new Error("No se pudo leer el almacenamiento local."));
+        transaction.onerror = () =>
+          reject(transaction.error || new Error("No se pudo leer el almacenamiento local."));
+      }),
+  );
 }
 
 function writeRecord(storeName, record) {
-  return database.then((db) => new Promise((resolve, reject) => {
-    const transaction = db.transaction(storeName, "readwrite");
-    transaction.objectStore(storeName).put(record);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error || new Error("No se pudo guardar en el almacenamiento local."));
-    transaction.onabort = () => reject(transaction.error || new Error("Se canceló el guardado local."));
-  }));
+  return database.then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeName, "readwrite");
+        transaction.objectStore(storeName).put(record);
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () =>
+          reject(transaction.error || new Error("No se pudo guardar en el almacenamiento local."));
+        transaction.onabort = () =>
+          reject(transaction.error || new Error("Se canceló el guardado local."));
+      }),
+  );
 }
 
 function deleteRecord(storeName, key) {
-  return database.then((db) => new Promise((resolve, reject) => {
-    const transaction = db.transaction(storeName, "readwrite");
-    transaction.objectStore(storeName).delete(key);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error || new Error("No se pudo borrar del almacenamiento local."));
-    transaction.onabort = () => reject(transaction.error || new Error("Se canceló el borrado local."));
-  }));
+  return database.then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeName, "readwrite");
+        transaction.objectStore(storeName).delete(key);
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () =>
+          reject(transaction.error || new Error("No se pudo borrar del almacenamiento local."));
+        transaction.onabort = () =>
+          reject(transaction.error || new Error("Se canceló el guardado local."));
+      }),
+  );
 }
 
 function clearStore(storeName) {
-  return database.then((db) => new Promise((resolve, reject) => {
-    const transaction = db.transaction(storeName, "readwrite");
-    transaction.objectStore(storeName).clear();
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error || new Error("No se pudo borrar el almacenamiento local."));
-    transaction.onabort = () => reject(transaction.error || new Error("Se canceló el borrado local."));
-  }));
+  return database.then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeName, "readwrite");
+        transaction.objectStore(storeName).clear();
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () =>
+          reject(transaction.error || new Error("No se pudo borrar el almacenamiento local."));
+      }),
+  );
+}
+
+function profileKey(userId) {
+  return `master:${userId}`;
+}
+
+function loadUsers() {
+  let stored;
+  try {
+    stored = JSON.parse(localStorage.getItem(USERS_STORAGE_KEY) || "[]");
+  } catch {
+    stored = [];
+  }
+  const valid = Array.isArray(stored)
+    ? stored.filter(
+        (item) =>
+          item &&
+          typeof item.id === "string" &&
+          item.id &&
+          typeof item.name === "string" &&
+          item.name.trim(),
+      )
+    : [];
+  if (valid.length) return valid;
+  const fallback = [{ id: createId(), name: "Perfil principal" }];
+  localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(fallback));
+  return fallback;
+}
+
+let users = loadUsers();
+let activeUserId = localStorage.getItem(ACTIVE_USER_KEY);
+if (!users.some((user) => user.id === activeUserId)) {
+  activeUserId = users[0].id;
+  localStorage.setItem(ACTIVE_USER_KEY, activeUserId);
+}
+
+function persistUsers() {
+  localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+}
+
+function renderUserSelector() {
+  elements.profileUserSelect.replaceChildren();
+  users.forEach((user) => {
+    const option = document.createElement("option");
+    option.value = user.id;
+    option.textContent = user.name;
+    elements.profileUserSelect.append(option);
+  });
+  elements.profileUserSelect.value = activeUserId;
 }
 
 function setProfileState(message, status = "") {
@@ -308,14 +641,13 @@ function setProfileState(message, status = "") {
   elements.profileState.className = `profile-state${status ? ` ${status}` : ""}`;
 }
 
-function createField(kind, definition, value = "") {
-  const id = `profile-${kind}-${definition.name}-${++state.entrySequence}`;
+function createField(definition, value = "") {
+  const id = `profile-${definition.name}-${++state.entrySequence}`;
   const wrapper = document.createElement("div");
   wrapper.className = `field-group${definition.fullWidth ? " full-width" : ""}`;
   const label = document.createElement("label");
   label.htmlFor = id;
   label.textContent = definition.label;
-
   const control = definition.multiline
     ? document.createElement("textarea")
     : document.createElement("input");
@@ -324,39 +656,17 @@ function createField(kind, definition, value = "") {
   control.dataset.profileField = definition.name;
   if (definition.multiline) {
     control.rows = 3;
-    control.maxLength = 4000;
   } else {
-    control.type = definition.date ? "date" : definition.number ? "number" : "text";
-    if (definition.maxLength) control.maxLength = definition.maxLength;
-    if (definition.min !== undefined) control.min = String(definition.min);
-    if (definition.max !== undefined) control.max = String(definition.max);
+    control.type = "text";
   }
-  if (definition.required) control.setAttribute("aria-required", "true");
   if (definition.placeholder) control.placeholder = definition.placeholder;
-  const stringValue = kind === "project" && definition.name === "links" && Array.isArray(value)
-    ? value.map((link) => `${link.label} | ${link.url}`).join("\n")
-    : Array.isArray(value)
-      ? value.join("\n")
-      : value ?? "";
-  if (definition.date && stringValue) {
-    control.value = stringValue;
-    if (control.value !== stringValue) {
-      control.dataset.legacyValue = stringValue;
-      control.dataset.dateTouched = "false";
-      control.value = "";
-    }
+  if (Array.isArray(value)) {
+    const commaSeparated = definition.name === "tecnologias";
+    control.value = value.join(commaSeparated ? ", " : "\n");
   } else {
-    control.value = stringValue;
+    control.value = value ?? "";
   }
   wrapper.append(label, control);
-  if (definition.hint) {
-    const hint = document.createElement("span");
-    hint.className = "field-hint";
-    hint.textContent = control.dataset.legacyValue
-      ? `Fecha guardada: ${control.dataset.legacyValue}. Selecciona una fecha completa para actualizarla.`
-      : definition.hint;
-    wrapper.append(hint);
-  }
   return { wrapper, control };
 }
 
@@ -366,34 +676,26 @@ function createEntryCard(kind, value = {}) {
   card.className = "entry-card";
   card.dataset.entryKind = kind;
   if (value.id) card.dataset.entryId = value.id;
-
   const legend = document.createElement("legend");
   legend.textContent = `${definition.label} ${definition.list.children.length + 1}`;
   card.append(legend);
-
   const grid = document.createElement("div");
   grid.className = "entry-grid";
   definition.fields.forEach((field) => {
-    const fieldValue = value[field.name];
-    const { wrapper, control } = createField(kind, field, fieldValue);
-    if (field.name === "end_date" && value.is_current) {
-      control.disabled = true;
-      control.value = "";
-    }
+    const { wrapper, control } = createField(field, value[field.name]);
     grid.append(wrapper);
   });
   card.append(grid);
-
   const tools = document.createElement("div");
   tools.className = "entry-tools";
-  if (kind === "experience") {
+  if (kind === "experiencia") {
     const currentLabel = document.createElement("label");
     currentLabel.className = "entry-current";
     const currentInput = document.createElement("input");
     currentInput.type = "checkbox";
-    currentInput.name = "is_current";
-    currentInput.dataset.profileField = "is_current";
-    currentInput.checked = Boolean(value.is_current);
+    currentInput.name = "actual";
+    currentInput.dataset.profileField = "actual";
+    currentInput.checked = Boolean(value.actual);
     const currentText = document.createElement("span");
     currentText.textContent = "Trabajo actual";
     currentLabel.append(currentInput, currentText);
@@ -403,7 +705,6 @@ function createEntryCard(kind, value = {}) {
     spacer.setAttribute("aria-hidden", "true");
     tools.append(spacer);
   }
-
   const removeButton = document.createElement("button");
   removeButton.type = "button";
   removeButton.className = "entry-remove";
@@ -421,14 +722,14 @@ function updateEmptyEntryState() {
     if (!hasEntries && !empty) {
       empty = document.createElement("p");
       empty.className = "entry-empty";
-      const emptyLabels = {
-        experience: "experiencia",
-        education: "estudios",
-        certification: "certificaciones",
-        project: "proyectos",
-        language: "idiomas",
+      const labels = {
+        experiencia: "experiencia",
+        educacion: "estudios",
+        certificaciones: "certificaciones",
+        idiomas: "idiomas",
+        secciones_adicionales: "secciones adicionales",
       };
-      empty.textContent = `Todavía no has añadido ${emptyLabels[kind]}.`;
+      empty.textContent = `Todavía no has añadido ${labels[kind]}.`;
       definition.list.append(empty);
     } else if (hasEntries && empty) {
       empty.remove();
@@ -436,25 +737,40 @@ function updateEmptyEntryState() {
   });
 }
 
-function renderProfileForm(profile = {}) {
-  elements.profileHeadline.value = profile.headline || "";
-  elements.profileYears.value = profile.years_of_experience || "";
-  elements.profileSummary.value = profile.summary || "";
-  elements.profileIndustry.value = profile.primary_industry || "";
-  elements.profileSkills.value = Array.isArray(profile.skills) ? profile.skills.join(", ") : "";
+function fillContactFields(personal) {
+  elements.fullName.value = personal.nombre_completo || "";
+  elements.email.value = personal.email || "";
+  elements.phone.value = personal.telefono || "";
+  elements.location.value = personal.ubicacion || "";
+  elements.linkedin.value = personal.linkedin || "";
+  elements.portfolio.value = personal.portafolio || "";
+  elements.github.value = personal.github || "";
+}
 
+function readPersonalFromFields() {
+  return {
+    nombre_completo: cleanText(elements.fullName.value),
+    titular: cleanText(elements.profileHeadline.value),
+    email: cleanText(elements.email.value),
+    telefono: cleanText(elements.phone.value),
+    ubicacion: cleanText(elements.location.value),
+    linkedin: cleanText(elements.linkedin.value),
+    github: cleanText(elements.github.value),
+    portafolio: cleanText(elements.portfolio.value),
+    otros: clone(state.otros || []),
+  };
+}
+
+function renderProfileForm(rawProfile = {}) {
+  const profile = normalizeProfile(rawProfile);
+  elements.profileHeadline.value = profile.datos_personales.titular || "";
+  elements.profileSummary.value = profile.resumen || "";
+  elements.profileSkills.value = profile.habilidades.join(", ");
+  fillContactFields(profile.datos_personales);
+  state.otros = clone(profile.datos_personales.otros || []);
   Object.entries(entryDefinitions).forEach(([kind, definition]) => {
     definition.list.replaceChildren();
-    const key = kind === "experience"
-      ? "experiences"
-      : kind === "education"
-        ? "education"
-        : kind === "certification"
-          ? "certifications"
-        : kind === "project"
-          ? "projects"
-          : "languages";
-    const entries = Array.isArray(profile[key]) ? profile[key] : [];
+    const entries = Array.isArray(profile[definition.key]) ? profile[definition.key] : [];
     entries.forEach((entry) => definition.list.append(createEntryCard(kind, entry)));
   });
   updateEmptyEntryState();
@@ -463,156 +779,114 @@ function renderProfileForm(profile = {}) {
 
 function getFieldValue(card, name) {
   const field = card.querySelector(`[data-profile-field="${name}"]`);
-  return field ? field.value.trim() : "";
-}
-
-function splitList(value, separator = /[\n,;]+/) {
-  return value.split(separator).map((part) => part.trim()).filter(Boolean);
-}
-
-function validateProjectUrl(value, context, field = null) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    field?.focus();
-    throw new Error(`${context}: escribe una URL completa que empiece con http:// o https://.`);
-  }
-  if (!["http:", "https:"].includes(url.protocol)) {
-    field?.focus();
-    throw new Error(`${context}: solo se permiten enlaces http:// o https://.`);
-  }
-  return url;
-}
-
-function parseProjectLinks(card, projectIndex) {
-  const field = card.querySelector('[data-profile-field="links"]');
-  return field.value
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line, linkIndex) => {
-      const separatorIndex = line.indexOf("|");
-      const label = separatorIndex >= 0 ? line.slice(0, separatorIndex).trim() : "";
-      const urlText = separatorIndex >= 0 ? line.slice(separatorIndex + 1).trim() : line;
-      const context = `Enlace ${linkIndex + 1} del proyecto ${projectIndex + 1}`;
-      const parsedUrl = validateProjectUrl(urlText, context, field);
-      const linkLabel = label || parsedUrl.hostname.replace(/^www\./, "");
-      if (!linkLabel || linkLabel.length > 80) {
-        field.focus();
-        throw new Error(`${context}: la etiqueta debe tener entre 1 y 80 caracteres.`);
-      }
-      return { label: linkLabel, url: urlText };
-    });
+  return field ? field.value : "";
 }
 
 function optionalText(value) {
-  return value || null;
+  return cleanText(value);
 }
 
-function buildEntry(kind, card, index) {
-  const definition = entryDefinitions[kind];
-  for (const field of definition.fields.filter((item) => item.required)) {
-    const control = card.querySelector(`[data-profile-field="${field.name}"]`);
-    if (!control.value.trim()) {
-      control.focus();
-      throw new Error(`Completa el campo «${field.label}» de ${definition.label.toLowerCase()} ${index + 1}.`);
-    }
+function buildEntry(kind, card) {
+  const id = card.dataset.entryId || "";
+  if (kind === "experiencia") {
+    const actual = Boolean(card.querySelector('[data-profile-field="actual"]')?.checked);
+    return {
+      id,
+      puesto: optionalText(getFieldValue(card, "puesto")),
+      empresa: optionalText(getFieldValue(card, "empresa")),
+      ubicacion: optionalText(getFieldValue(card, "ubicacion")),
+      fecha_inicio: optionalText(getFieldValue(card, "fecha_inicio")),
+      fecha_fin: actual ? null : optionalText(getFieldValue(card, "fecha_fin")),
+      actual,
+      logros: splitList(getFieldValue(card, "logros"), /\r?\n/),
+      tecnologias: splitList(getFieldValue(card, "tecnologias"), /[\n,;]+/),
+    };
   }
-
-  const entry = {};
-  const entryId = card.dataset.entryId;
-  if (entryId) entry.id = entryId;
-
-  if (kind === "experience") {
-    const isCurrent = card.querySelector('[data-profile-field="is_current"]').checked;
-    entry.role = getFieldValue(card, "role");
-    entry.company = getFieldValue(card, "company");
-    entry.industry = optionalText(getFieldValue(card, "industry"));
-    entry.start_date = optionalDateValue(card, "start_date");
-    entry.end_date = isCurrent ? null : optionalDateValue(card, "end_date");
-    entry.is_current = isCurrent;
-    entry.bullets = splitList(getFieldValue(card, "bullets"), /\r?\n/);
-    entry.skills_used = splitList(getFieldValue(card, "skills_used"));
-  } else if (kind === "education") {
-    entry.institution = getFieldValue(card, "institution");
-    entry.degree = optionalText(getFieldValue(card, "degree"));
-    entry.field = optionalText(getFieldValue(card, "field"));
-    ["start_year", "end_year"].forEach((field) => {
-      const rawValue = getFieldValue(card, field);
-      if (rawValue) {
-        const numericValue = Number(rawValue);
-        const control = card.querySelector(`[data-profile-field="${field}"]`);
-        if (!control.validity.valid || !Number.isInteger(numericValue)) {
-          control.focus();
-          throw new Error(`Revisa el año de ${definition.label.toLowerCase()} ${index + 1}.`);
-        }
-        entry[field] = numericValue;
-      } else {
-        entry[field] = null;
-      }
-    });
-  } else if (kind === "project") {
-    entry.name = getFieldValue(card, "name");
-    entry.description = optionalText(getFieldValue(card, "description"));
-    entry.highlights = splitList(getFieldValue(card, "highlights"), /\r?\n/);
-    entry.tech_stack = splitList(getFieldValue(card, "tech_stack"));
-    entry.links = parseProjectLinks(card, index);
-  } else if (kind === "certification") {
-    entry.name = getFieldValue(card, "name");
-  } else {
-    entry.language = getFieldValue(card, "language");
-    entry.proficiency = optionalText(getFieldValue(card, "proficiency"));
+  if (kind === "educacion") {
+    return {
+      id,
+      institucion: optionalText(getFieldValue(card, "institucion")),
+      titulo: optionalText(getFieldValue(card, "titulo")),
+      area: optionalText(getFieldValue(card, "area")),
+      fecha_inicio: optionalText(getFieldValue(card, "fecha_inicio")),
+      fecha_fin: optionalText(getFieldValue(card, "fecha_fin")),
+      detalles: splitList(getFieldValue(card, "detalles"), /\r?\n/),
+    };
   }
-  return entry;
-}
-
-function optionalDateValue(card, fieldName) {
-  const field = card.querySelector(`[data-profile-field="${fieldName}"]`);
-  if (field.value) return field.value;
-  if (field.dataset.legacyValue && field.dataset.dateTouched !== "true") {
-    return field.dataset.legacyValue;
+  if (kind === "certificaciones") {
+    return {
+      id,
+      nombre: optionalText(getFieldValue(card, "nombre")) || "",
+      emisor: optionalText(getFieldValue(card, "emisor")),
+      fecha: optionalText(getFieldValue(card, "fecha")),
+      detalles: splitList(getFieldValue(card, "detalles"), /\r?\n/),
+    };
   }
-  return null;
+  if (kind === "idiomas") {
+    return {
+      idioma: optionalText(getFieldValue(card, "idioma")) || "",
+      nivel: optionalText(getFieldValue(card, "nivel")),
+    };
+  }
+  return {
+    id,
+    titulo: optionalText(getFieldValue(card, "titulo")) || "",
+    contenido: splitList(getFieldValue(card, "contenido"), /\r?\n/),
+  };
 }
 
 function buildProfile() {
-  const yearsText = elements.profileYears.value.trim();
-  if (yearsText && !elements.profileYears.validity.valid) {
-    elements.profileYears.focus();
-    throw new Error("Revisa los años de experiencia.");
-  }
-
   const profile = {
-    headline: optionalText(elements.profileHeadline.value.trim()),
-    summary: optionalText(elements.profileSummary.value.trim()),
-    years_of_experience: yearsText ? Number(yearsText) : 0,
-    primary_industry: optionalText(elements.profileIndustry.value.trim()),
-    skills: splitList(elements.profileSkills.value),
-    experiences: [...elements.experiencesList.querySelectorAll(".entry-card")].map((card, index) =>
-      buildEntry("experience", card, index)),
-    education: [...elements.educationList.querySelectorAll(".entry-card")].map((card, index) =>
-      buildEntry("education", card, index)),
-    certifications: [...elements.certificationsList.querySelectorAll(".entry-card")].map((card, index) =>
-      buildEntry("certification", card, index)),
-    projects: [...elements.projectsList.querySelectorAll(".entry-card")].map((card, index) =>
-      buildEntry("project", card, index)),
-    languages: [...elements.languagesList.querySelectorAll(".entry-card")].map((card, index) =>
-      buildEntry("language", card, index)),
+    datos_personales: readPersonalFromFields(),
+    resumen: optionalText(elements.profileSummary.value),
+    habilidades: splitList(elements.profileSkills.value),
+    experiencia: [...elements.experiencesList.querySelectorAll(".entry-card")].map((card) =>
+      buildEntry("experiencia", card),
+    ),
+    educacion: [...elements.educationList.querySelectorAll(".entry-card")].map((card) =>
+      buildEntry("educacion", card),
+    ),
+    certificaciones: [
+      ...elements.certificationsList.querySelectorAll(".entry-card"),
+    ].map((card) => buildEntry("certificaciones", card)),
+    idiomas: [...elements.languagesList.querySelectorAll(".entry-card")].map((card) =>
+      buildEntry("idiomas", card),
+    ),
+    secciones_adicionales: [
+      ...elements.additionalList.querySelectorAll(".entry-card"),
+    ].map((card) => buildEntry("secciones_adicionales", card)),
   };
+  // Filtrar entradas completamente vacías para no ensuciar el JSON.
+  profile.experiencia = profile.experiencia.filter((item) =>
+    Boolean(item.puesto || item.empresa || item.logros.length || item.tecnologias.length || item.fecha_inicio || item.fecha_fin || item.ubicacion),
+  );
+  profile.educacion = profile.educacion.filter((item) =>
+    Boolean(item.institucion || item.titulo || item.area || item.detalles.length || item.fecha_inicio || item.fecha_fin),
+  );
+  profile.certificaciones = profile.certificaciones.filter((item) =>
+    Boolean(item.nombre || item.emisor || item.fecha || item.detalles.length),
+  );
+  profile.idiomas = profile.idiomas.filter((item) => Boolean(item.idioma));
+  profile.secciones_adicionales = profile.secciones_adicionales.filter((item) =>
+    Boolean(item.titulo || item.contenido.length),
+  );
 
+  const personal = profile.datos_personales;
   const hasContent =
-    profile.headline ||
-    profile.summary ||
-    profile.skills.length ||
-    profile.experiences.length ||
-    profile.education.length ||
-    profile.certifications.length ||
-    profile.projects.length ||
-    profile.languages.length;
+    Boolean(personal.nombre_completo) ||
+    Boolean(personal.titular) ||
+    Boolean(personal.email) ||
+    personal.otros.length > 0 ||
+    Boolean(profile.resumen) ||
+    profile.habilidades.length > 0 ||
+    profile.experiencia.length > 0 ||
+    profile.educacion.length > 0 ||
+    profile.certificaciones.length > 0 ||
+    profile.idiomas.length > 0 ||
+    profile.secciones_adicionales.length > 0;
   if (!hasContent) {
     elements.profileHeadline.focus();
-    throw new Error("Añade al menos una habilidad, experiencia, estudio, proyecto o idioma.");
+    throw new Error("Añade al menos un dato, habilidad, experiencia, estudio o sección.");
   }
   state.profile = profile;
   elements.profileJson.value = JSON.stringify(profile, null, 2);
@@ -625,7 +899,9 @@ function assertKnownFields(value, allowedFields, label) {
   }
   const unknownFields = Object.keys(value).filter((key) => !allowedFields.has(key));
   if (unknownFields.length) {
-    throw new Error(`${label} contiene campos que esta versión no reconoce: ${unknownFields.join(", ")}.`);
+    throw new Error(
+      `${label} contiene campos que esta versión no reconoce: ${unknownFields.join(", ")}.`,
+    );
   }
 }
 
@@ -633,98 +909,76 @@ function parseProfile(rawProfile) {
   if (!rawProfile.trim()) {
     throw new Error("Completa tu perfil o importa un archivo JSON.");
   }
-  let profile;
+  let parsed;
   try {
-    profile = JSON.parse(rawProfile);
+    parsed = JSON.parse(rawProfile);
   } catch {
     throw new Error("El perfil no es JSON válido. Revisa las comas y las comillas.");
   }
-  assertKnownFields(profile, allowedProfileFields, "El perfil");
-  ["headline", "summary", "primary_industry"].forEach((property) => {
-    if (profile[property] !== undefined && profile[property] !== null && typeof profile[property] !== "string") {
-      throw new Error(`La propiedad «${property}» debe ser texto.`);
-    }
-  });
-  ["skills", "experiences", "education", "certifications", "projects", "languages"].forEach((property) => {
-    if (profile[property] !== undefined && !Array.isArray(profile[property])) {
-      throw new Error(`La propiedad «${property}» debe ser una lista.`);
-    }
-  });
-  if (profile.skills && profile.skills.some((skill) => typeof skill !== "string")) {
-    throw new Error("Cada habilidad del perfil debe ser texto.");
+  if (looksLegacyProfile(parsed)) {
+    return normalizeProfile(parsed);
   }
+  assertKnownFields(parsed, new Set(TOP_LEVEL_KEYS), "El perfil");
+  TOP_LEVEL_KEYS.forEach((key) => {
+    if (!(key in parsed)) throw new Error(`Al perfil le falta la sección «${key}».`);
+  });
+  assertKnownFields(parsed.datos_personales, PERSONAL_KEYS, "datos_personales");
+  PERSONAL_KEYS.forEach((key) => {
+    if (!(key in parsed.datos_personales)) {
+      throw new Error(`A datos_personales le falta el campo «${key}».`);
+    }
+  });
   if (
-    profile.years_of_experience !== undefined &&
-    profile.years_of_experience !== null &&
-    (typeof profile.years_of_experience !== "number" || profile.years_of_experience < 0)
+    parsed.resumen !== null &&
+    parsed.resumen !== undefined &&
+    typeof parsed.resumen !== "string"
   ) {
-    throw new Error("Los años de experiencia deben ser un número igual o mayor que cero.");
+    throw new Error("El resumen debe ser texto o null.");
   }
-  const collections = [
-    ["experiences", "experience"],
-    ["education", "education"],
-    ["certifications", "certification"],
-    ["projects", "project"],
-    ["languages", "language"],
-  ];
-  collections.forEach(([property, kind]) => {
-    const entries = profile[property] ?? [];
-    if (!Array.isArray(entries)) {
-      throw new Error(`La propiedad «${property}» debe ser una lista.`);
+  ["habilidades"].forEach((key) => {
+    if (!Array.isArray(parsed[key]) || parsed[key].some((item) => typeof item !== "string")) {
+      throw new Error(`«${key}» debe ser una lista de texto.`);
     }
-    entries.forEach((entry, index) => {
-      assertKnownFields(entry, allowedEntryFields[kind], `${property} ${index + 1}`);
-      const stringFields = {
-        experience: ["id", "role", "company", "industry", "start_date", "end_date"],
-        education: ["id", "institution", "degree", "field"],
-        certification: ["name"],
-        project: ["id", "name", "description"],
-        language: ["language", "proficiency"],
-      }[kind];
-      stringFields.forEach((field) => {
-        if (entry[field] !== undefined && entry[field] !== null && typeof entry[field] !== "string") {
-          throw new Error(`${property} ${index + 1}: «${field}» debe ser texto.`);
+  });
+  if (!Array.isArray(parsed.datos_personales.otros)) {
+    throw new Error("datos_personales.otros debe ser una lista.");
+  }
+  Object.entries(ENTRY_FIELDS).forEach(([key, definition]) => {
+    if (!Array.isArray(parsed[key])) throw new Error(`«${key}» debe ser una lista.`);
+    const allowed = new Set([
+      ...(definition.id ? [definition.id] : []),
+      ...definition.strings,
+      ...definition.booleans,
+      ...definition.lists,
+    ]);
+    parsed[key].forEach((entry, index) => {
+      assertKnownFields(entry, allowed, `${key} ${index + 1}`);
+      definition.strings.forEach((field) => {
+        if (
+          entry[field] !== undefined &&
+          entry[field] !== null &&
+          typeof entry[field] !== "string"
+        ) {
+          throw new Error(`${key} ${index + 1}: «${field}» debe ser texto o null.`);
         }
       });
-      if (kind === "experience" && entry.is_current !== undefined && typeof entry.is_current !== "boolean") {
-        throw new Error(`${property} ${index + 1}: «is_current» debe ser verdadero o falso.`);
-      }
-      if (kind === "education") {
-        ["start_year", "end_year"].forEach((field) => {
-          if (entry[field] !== undefined && entry[field] !== null && !Number.isInteger(entry[field])) {
-            throw new Error(`${property} ${index + 1}: «${field}» debe ser un año entero.`);
-          }
-        });
-      }
-      const textLists = kind === "experience"
-        ? ["bullets", "skills_used"]
-        : kind === "project"
-          ? ["highlights", "tech_stack"]
-          : [];
-      textLists.forEach((field) => {
-        if (entry[field] !== undefined && (!Array.isArray(entry[field]) || entry[field].some((item) => typeof item !== "string"))) {
-          throw new Error(`${property} ${index + 1}: «${field}» debe ser una lista de texto.`);
+      definition.booleans.forEach((field) => {
+        if (entry[field] !== undefined && typeof entry[field] !== "boolean") {
+          throw new Error(`${key} ${index + 1}: «${field}» debe ser booleano.`);
         }
       });
-      if (kind === "project" && entry.links !== undefined) {
-        if (!Array.isArray(entry.links)) {
-          throw new Error(`${property} ${index + 1}: «links» debe ser una lista.`);
+      definition.lists.forEach((field) => {
+        if (
+          entry[field] !== undefined &&
+          (!Array.isArray(entry[field]) ||
+            entry[field].some((item) => typeof item !== "string"))
+        ) {
+          throw new Error(`${key} ${index + 1}: «${field}» debe ser una lista de texto.`);
         }
-        entry.links.forEach((link, linkIndex) => {
-          const context = `${property} ${index + 1}, enlace ${linkIndex + 1}`;
-          assertKnownFields(link, new Set(["label", "url"]), context);
-          if (typeof link.label !== "string" || !link.label.trim() || link.label.length > 80) {
-            throw new Error(`${context}: la etiqueta debe tener entre 1 y 80 caracteres.`);
-          }
-          if (typeof link.url !== "string") {
-            throw new Error(`${context}: la URL debe ser texto.`);
-          }
-          validateProjectUrl(link.url, context);
-        });
-      }
+      });
     });
   });
-  return profile;
+  return normalizeProfile(parsed);
 }
 
 function showError(message) {
@@ -741,9 +995,9 @@ function clearError() {
 function invalidateResult() {
   const hadResult = Boolean(state.result);
   state.result = null;
-  state.selectedBullets.clear();
   elements.resultsSection.hidden = true;
   elements.exportButton.disabled = true;
+  elements.adaptedJson.value = "";
   elements.resultsStale.hidden = !hadResult;
   if (hadResult) setStep(1);
 }
@@ -769,7 +1023,6 @@ function buildJobDescription() {
     elements.jobDescription.focus();
     throw new Error("Pega la descripción de la vacante.");
   }
-
   const skillLines = elements.requiredSkills.value
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -845,101 +1098,90 @@ function appendTokens(listElement, values, emptyMessage) {
   });
 }
 
-function getBulletKey(experienceIndex, bulletIndex) {
-  return `${experienceIndex}:${bulletIndex}`;
+function renderAdaptedJson() {
+  if (!state.result) {
+    elements.adaptedJson.value = "";
+    return;
+  }
+  elements.adaptedJson.value = JSON.stringify(state.result.cv_adaptado, null, 2);
 }
 
-function updateSelectedCount() {
-  const count = state.selectedBullets.size;
-  elements.selectedCount.textContent = `${count} ${count === 1 ? "incluido" : "incluidos"}`;
-  elements.achievementsEmpty.hidden = state.result.matched_bullets.length !== 0;
-}
-
-function createAchievementItem(item, rank) {
-  const experience = state.profile.experiences[item.experience_index];
-  if (!experience || !Array.isArray(experience.bullets)) {
-    throw new Error("La respuesta de la API hace referencia a una experiencia que no existe en el perfil.");
-  }
-  const bulletText = experience.bullets[item.bullet_index];
-  if (typeof bulletText !== "string" || bulletText !== item.text) {
-    throw new Error("Una viñeta de la respuesta no coincide con el perfil maestro. No se mostrará contenido alterado.");
-  }
+function createAdaptedAchievementItem(experienceIndex, bulletIndex, rank) {
+  const adapted = state.result.cv_adaptado;
+  const adaptedExperience = adapted.experiencia[experienceIndex];
+  const adaptedText = adaptedExperience.logros[bulletIndex] || "";
+  const sourceText =
+    state.profile?.experiencia?.[experienceIndex]?.logros?.[bulletIndex] || "";
 
   const itemElement = document.createElement("li");
   itemElement.className = "achievement-item";
   const rankElement = document.createElement("span");
   rankElement.className = "achievement-rank";
-  rankElement.setAttribute("aria-label", `Relevancia ${rank + 1}`);
+  rankElement.setAttribute("aria-label", `Logro ${rank + 1}`);
   rankElement.textContent = String(rank + 1).padStart(2, "0");
 
   const copy = document.createElement("div");
   copy.className = "achievement-copy";
   const role = document.createElement("p");
   role.className = "achievement-role";
-  [experience.role, experience.company].filter(Boolean).forEach((value) => {
+  [adaptedExperience.puesto, adaptedExperience.empresa].filter(Boolean).forEach((value) => {
     const label = document.createElement("span");
     label.textContent = value;
     role.append(label);
   });
   const sourceLabel = document.createElement("span");
   sourceLabel.className = "source-label";
-  sourceLabel.textContent = "Texto fuente";
-  const sourceText = document.createElement("p");
-  sourceText.className = "achievement-source";
-  sourceText.textContent = bulletText;
+  sourceLabel.textContent = "Texto fuente original";
+  const sourceParagraph = document.createElement("p");
+  sourceParagraph.className = "achievement-source";
+  sourceParagraph.textContent = sourceText;
   const draftLabel = document.createElement("label");
   draftLabel.className = "source-label";
   draftLabel.textContent = "Propuesta adaptada · puedes editar";
   const draftText = document.createElement("textarea");
   draftText.className = "achievement-draft";
   draftText.rows = 3;
-  draftText.maxLength = 2000;
-  draftText.value = item.tailored_text || bulletText;
+  draftText.maxLength = 20000;
+  draftText.value = adaptedText;
   draftLabel.htmlFor = `achievement-draft-${rank}`;
   draftText.id = `achievement-draft-${rank}`;
-  draftText.setAttribute("aria-label", `Propuesta adaptada para: ${bulletText}`);
+  draftText.setAttribute("aria-label", `Propuesta adaptada para: ${sourceText}`);
   draftText.addEventListener("input", () => {
-    item.tailored_text = draftText.value;
+    state.result.cv_adaptado.experiencia[experienceIndex].logros[bulletIndex] =
+      draftText.value;
+    renderAdaptedJson();
   });
-  const relevance = document.createElement("span");
-  relevance.className = "relevance-label";
-  relevance.textContent = item.tailored_text
-    ? "La fuente original se conserva para comparar."
-    : "Texto original seleccionado por relevancia.";
-  copy.append(role, sourceLabel, sourceText, draftLabel, draftText, relevance);
-
-  const key = getBulletKey(item.experience_index, item.bullet_index);
-  const switchLabel = document.createElement("label");
-  switchLabel.className = "switch-control";
-  const switchInput = document.createElement("input");
-  switchInput.type = "checkbox";
-  switchInput.checked = true;
-  switchInput.setAttribute("aria-label", `Incluir logro: ${bulletText}`);
-  const switchTrack = document.createElement("span");
-  switchTrack.className = "switch-track";
-  switchTrack.setAttribute("aria-hidden", "true");
-  const switchText = document.createElement("span");
-  switchText.textContent = "Incluir";
-  switchLabel.append(switchInput, switchTrack, switchText);
-
-  state.selectedBullets.add(key);
-  switchInput.addEventListener("change", () => {
-    if (switchInput.checked) state.selectedBullets.add(key);
-    else state.selectedBullets.delete(key);
-    itemElement.classList.toggle("is-excluded", !switchInput.checked);
-    updateSelectedCount();
-  });
-
-  itemElement.append(rankElement, copy, switchLabel);
+  copy.append(role, sourceLabel, sourceParagraph, draftLabel, draftText);
+  itemElement.append(rankElement, copy);
   return itemElement;
 }
 
-function renderResult(result, job) {
-  if (!result || !result.content) throw new Error("La API devolvió una respuesta incompleta.");
-  state.result = result;
-  state.selectedBullets.clear();
+function renderAchievements() {
+  elements.achievementList.replaceChildren();
+  const adapted = state.result.cv_adaptado;
+  let total = 0;
+  (adapted.experiencia || []).forEach((experience, experienceIndex) => {
+    (experience.logros || []).forEach((_, bulletIndex) => {
+      elements.achievementList.append(
+        createAdaptedAchievementItem(experienceIndex, bulletIndex, total),
+      );
+      total += 1;
+    });
+  });
+  elements.selectedCount.textContent = `${total} ${total === 1 ? "logro" : "logros"}`;
+  elements.achievementsEmpty.hidden = total > 0;
+  renderAdaptedJson();
+}
 
-  const score = Math.max(0, Math.min(100, Number(result.initial_match_score) || 0));
+function renderResult(payload, job) {
+  if (!payload?.cv_adaptado || !payload?.informe) {
+    throw new Error("La API devolvió una respuesta incompleta.");
+  }
+  state.result = payload;
+  if (!state.profile) state.profile = getProfile();
+
+  const report = payload.informe;
+  const score = Math.max(0, Math.min(100, Number(report.puntaje_afinidad) || 0));
   elements.scoreValue.textContent = String(Math.round(score));
   elements.scoreRing.style.setProperty("--score-angle", `${score * 3.6}deg`);
   elements.scoreRing.setAttribute("aria-label", `Afinidad estimada: ${Math.round(score)} por ciento`);
@@ -947,40 +1189,34 @@ function renderResult(result, job) {
     ? `${job.job_title} · ${job.company_name}`
     : job.job_title;
 
-  const matched = Array.isArray(result.matched_keywords) ? result.matched_keywords : [];
-  const missing = Array.isArray(result.missing_keywords) ? result.missing_keywords : [];
+  const matched = Array.isArray(report.palabras_clave_coincidentes)
+    ? report.palabras_clave_coincidentes
+    : [];
+  const missing = Array.isArray(report.palabras_clave_faltantes)
+    ? report.palabras_clave_faltantes
+    : [];
   elements.matchedCount.textContent = String(matched.length);
   elements.missingCount.textContent = String(missing.length);
   appendTokens(elements.matchedKeywords, matched, "Sin coincidencias detectadas.");
   appendTokens(elements.missingKeywords, missing, "No hay palabras faltantes.");
 
-  const summary = result.content.summary || "";
+  const summary = payload.cv_adaptado.resumen || "";
   elements.summaryText.value = summary;
   elements.summaryText.hidden = false;
   elements.summaryEmpty.hidden = Boolean(summary);
-  const summarySource = result.summary_source || "";
-  elements.summarySource.textContent = summarySource;
-  elements.summarySource.hidden = !summarySource;
-  elements.summarySourceLabel.hidden = !summarySource;
-  const summaryEvidence = Array.isArray(result.summary_evidence)
-    ? result.summary_evidence.map((item) => item.text)
-    : [];
-  elements.summaryEvidence.replaceChildren();
-  summaryEvidence.forEach((text) => {
-    const item = document.createElement("li");
-    item.textContent = text;
-    elements.summaryEvidence.append(item);
-  });
-  elements.summaryEvidencePanel.hidden = summaryEvidence.length === 0;
+  const sourceSummary = state.profile?.resumen || "";
+  elements.summarySource.textContent = sourceSummary;
+  elements.summarySource.hidden = !sourceSummary;
+  elements.summarySourceLabel.hidden = !sourceSummary;
+  elements.resultsSection.querySelectorAll(".warning-note").forEach((node) => node.remove());
+  if (Array.isArray(report.advertencias) && report.advertencias.length) {
+    const note = document.createElement("p");
+    note.className = "field-hint warning-note";
+    note.textContent = `Advertencias: ${report.advertencias.join(" ")}`;
+    elements.summaryEmpty.after(note);
+  }
 
-  elements.achievementList.replaceChildren();
-  const bulletMatches = Array.isArray(result.matched_bullets) ? result.matched_bullets : [];
-  bulletMatches.forEach((item, index) => {
-    elements.achievementList.append(createAchievementItem(item, index));
-  });
-  elements.achievementsEmpty.hidden = bulletMatches.length > 0;
-  updateSelectedCount();
-
+  renderAchievements();
   elements.resultsSection.hidden = false;
   elements.exportButton.disabled = false;
   setStep(2, [1]);
@@ -994,14 +1230,18 @@ async function analyzeJob() {
     const job = buildJobDescription();
     invalidateResult();
     elements.resultsStale.hidden = true;
-    setBusy(true, "Analizando la vacante", "Fragmentando el texto y comparando tu perfil.");
+    setBusy(
+      true,
+      "Adaptando el JSON Maestro",
+      "La IA reescribe solo el resumen y los logros; el resto del CV se conserva intacto.",
+    );
     scrollToElement(elements.loadingPanel, "nearest");
     const response = await postJson("/api/cv/tailor", {
-      master_profile: profile,
+      master_cv: profile,
       job_description: job,
     });
-    const result = await response.json();
-    renderResult(result, job);
+    const payload = await response.json();
+    renderResult(payload, job);
   } catch (error) {
     showError(error instanceof Error ? error.message : "No se pudo analizar la vacante.");
   } finally {
@@ -1009,40 +1249,33 @@ async function analyzeJob() {
   }
 }
 
+function syncContactIntoAdapted() {
+  if (!state.result) return;
+  state.result.cv_adaptado.datos_personales = readPersonalFromFields();
+  renderAdaptedJson();
+}
+
 function buildExportPayload() {
   const profile = getProfile();
-  const job = buildJobDescription();
-  const fullName = elements.fullName.value.trim();
-  const email = elements.email.value.trim();
-  if (!fullName) {
+  if (!profile.datos_personales.nombre_completo) {
     elements.fullName.focus();
     throw new Error("Escribe el nombre que aparecerá en el CV.");
   }
-  if (!email || !elements.email.checkValidity()) {
+  if (!profile.datos_personales.email || !elements.email.checkValidity()) {
     elements.email.focus();
     throw new Error("Escribe un correo de contacto válido.");
   }
-
-  const selectedBullets = [...state.selectedBullets].map((key) => {
-    const [experienceIndex, bulletIndex] = key.split(":").map(Number);
-    return { experience_index: experienceIndex, bullet_index: bulletIndex };
-  });
+  if (!state.result) {
+    throw new Error("Primero analiza la vacante para revisar el resultado.");
+  }
+  const adapted = clone(state.result.cv_adaptado);
+  adapted.datos_personales = clone(profile.datos_personales);
+  state.result.cv_adaptado.datos_personales = clone(profile.datos_personales);
   const format = document.querySelector('input[name="export-format"]:checked').value;
   return {
-    master_profile: profile,
-    job_description: job,
-    tailored_result: state.result,
-    pii_profile: {
-      full_name: fullName,
-      email,
-      phone: elements.phone.value.trim() || null,
-      location_text: elements.location.value.trim() || null,
-      linkedin_url: elements.linkedin.value.trim() || null,
-      portfolio_url: elements.portfolio.value.trim() || null,
-      github_url: elements.github.value.trim() || null,
-    },
+    master_cv: profile,
+    cv_adaptado: adapted,
     format,
-    selected_bullets: selectedBullets,
   };
 }
 
@@ -1051,7 +1284,6 @@ function triggerDownload(file, filename) {
   const link = document.createElement("a");
   link.href = downloadUrl;
   link.download = filename;
-  document.body.append(link);
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
@@ -1064,13 +1296,16 @@ function formatHistoryDate(value) {
   }).format(new Date(value));
 }
 
+function recordUserId(record) {
+  return record.userId || users[0]?.id;
+}
+
 function renderHistory(records) {
   records.sort((first, second) => second.createdAt - first.createdAt);
   elements.historyList.replaceChildren();
   elements.historySection.hidden = false;
   elements.historyEmpty.hidden = records.length > 0;
   elements.clearHistoryButton.disabled = records.length === 0;
-
   records.forEach((record) => {
     const item = document.createElement("li");
     item.className = "history-item";
@@ -1081,9 +1316,8 @@ function renderHistory(records) {
       ? `${record.jobTitle} · ${record.company}`
       : record.jobTitle;
     const metadata = document.createElement("span");
-    metadata.textContent = `${record.format.toUpperCase()} · ${formatHistoryDate(record.createdAt)} · Compatibilidad ${record.score}%`;
+    metadata.textContent = `${record.format.toUpperCase()} · ${formatHistoryDate(record.createdAt)} · Afinidad ${record.score}%`;
     copy.append(title, metadata);
-
     const actions = document.createElement("div");
     actions.className = "history-item-actions";
     const downloadButton = document.createElement("button");
@@ -1112,7 +1346,8 @@ function renderHistory(records) {
 
 async function refreshHistory() {
   const records = await readAllRecords("history");
-  renderHistory(records);
+  const visible = records.filter((record) => recordUserId(record) === activeUserId);
+  renderHistory(visible);
 }
 
 async function exportCv() {
@@ -1121,29 +1356,32 @@ async function exportCv() {
     showError("Primero analiza la vacante para revisar el resultado.");
     return;
   }
-
   try {
     const payload = buildExportPayload();
     setStep(3, [1, 2]);
-    setBusy(true, "Preparando tu archivo", `Generando una versión lineal en ${payload.format.toUpperCase()}.`);
+    setBusy(
+      true,
+      "Preparando tu archivo",
+      `Renderizando el JSON adaptado en ${payload.format.toUpperCase()} sin volver a llamar a la IA.`,
+    );
     const response = await postJson("/api/cv/export", payload);
     const file = await response.blob();
     const fileName = `CV_Adaptado_ATS.${payload.format}`;
     triggerDownload(file, fileName);
     setApiStatus("CV descargado", "online");
     elements.loadingTitle.textContent = "Descarga lista";
-    elements.loadingMessage.textContent = "El archivo se generó con el contenido que seleccionaste.";
-
+    elements.loadingMessage.textContent = "El archivo se generó con el JSON adaptado completo.";
     if (elements.saveExportHistory.checked) {
       const createdAt = Date.now();
       const record = {
-        id: crypto.randomUUID ? crypto.randomUUID() : `${createdAt}-${Math.random().toString(16).slice(2)}`,
+        id: createId(),
+        userId: activeUserId,
         file,
         fileName,
         format: payload.format,
-        jobTitle: payload.job_description.job_title,
-        company: payload.job_description.company_name,
-        score: Math.round(state.result.initial_match_score),
+        jobTitle: elements.jobTitle.value.trim(),
+        company: elements.companyName.value.trim() || null,
+        score: Math.round(Number(state.result.informe?.puntaje_afinidad) || 0),
         createdAt,
       };
       try {
@@ -1165,38 +1403,60 @@ async function saveProfile() {
   clearError();
   try {
     const profile = buildProfile();
+    const key = profileKey(activeUserId);
     await writeRecord("profiles", {
-      id: PROFILE_KEY,
+      id: key,
+      userId: activeUserId,
       profile,
       updatedAt: Date.now(),
     });
-    setProfileState("Perfil guardado en este navegador.", "is-ready");
+    setProfileState("Perfil guardado en este navegador para este usuario.", "is-ready");
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith("Completa")) {
-      showError(error.message);
+    showError(error instanceof Error ? error.message : "No se pudo guardar el perfil.");
+  }
+}
+
+async function loadActiveUserProfile() {
+  try {
+    const record = await readRecord("profiles", profileKey(activeUserId));
+    if (record?.profile) {
+      const profile = normalizeProfile(record.profile);
+      renderProfileForm(profile);
+      state.profile = profile;
+      setProfileState("Perfil guardado cargado desde este navegador.", "is-ready");
     } else {
-      showError(error instanceof Error ? error.message : "No se pudo guardar el perfil.");
+      renderProfileForm(emptyProfile());
+      state.profile = null;
+      setProfileState("Aún no has guardado un perfil para este usuario.", "");
     }
+  } catch (error) {
+    setProfileState("No se pudo abrir el almacenamiento local.", "is-error");
+    showError(error instanceof Error ? error.message : "No se pudo abrir el almacenamiento local.");
   }
 }
 
 async function clearSavedProfile() {
-  if (!window.confirm("¿Borrar el perfil guardado de este navegador?")) return;
+  if (!window.confirm("¿Borrar el perfil guardado de este usuario en este navegador?")) return;
   try {
-    await deleteRecord("profiles", PROFILE_KEY);
-    renderProfileForm({});
+    await deleteRecord("profiles", profileKey(activeUserId));
+    renderProfileForm(emptyProfile());
     state.profile = null;
     invalidateResult();
-    setProfileState("Perfil guardado borrado.", "");
+    setProfileState("Perfil guardado borrado para este usuario.", "");
   } catch (error) {
     showError(error instanceof Error ? error.message : "No se pudo borrar el perfil.");
   }
 }
 
 async function clearHistory() {
-  if (!window.confirm("¿Borrar permanentemente todos los CV guardados en este navegador?")) return;
+  if (!window.confirm("¿Borrar permanentemente los CV guardados de este usuario en este navegador?")) return;
   try {
-    await clearStore("history");
+    const records = await readAllRecords("history");
+    for (const record of records) {
+      if (recordUserId(record) === activeUserId) {
+        await deleteRecord("history", record.id);
+      }
+    }
     await refreshHistory();
   } catch (error) {
     showError(error instanceof Error ? error.message : "No se pudo borrar el historial.");
@@ -1204,267 +1464,56 @@ async function clearHistory() {
 }
 
 function importedLineText(line) {
-  return String(line.text || "").trim();
+  return String(line?.text || "").trim();
 }
 
-function stripImportedBullet(text) {
-  return text.replace(/^\s*(?:[-*•▪]\s+|\d+[.)]\s+)/, "").trim();
-}
-
-function splitImportedHeading(text) {
-  const parts = text.split(/\s+\|\s+/, 2);
-  return parts.length === 2 ? parts : [text, ""];
-}
-
-function groupImportedExperiences(lines) {
-  const experiences = [];
-  let current = null;
-  const startExperience = (heading) => {
-    const [role, company] = splitImportedHeading(heading);
-    current = { role, company, bullets: [] };
-  };
-  const saveCurrent = () => {
-    if (current && (current.role || current.company || current.bullets.length)) {
-      experiences.push(current);
-    }
-  };
-
-  lines.forEach((line) => {
-    const text = importedLineText(line);
-    if (!text) return;
-    if (line.is_bullet || /^\s*(?:[-*•▪]\s+|\d+[.)]\s+)/.test(text)) {
-      if (!current) current = { role: "", company: "", bullets: [] };
-      current.bullets.push(stripImportedBullet(text));
-      return;
-    }
-    if (!current) {
-      startExperience(text);
-    } else if (current.bullets.length || (current.role && current.company)) {
-      saveCurrent();
-      startExperience(text);
-    } else if (!current.role) {
-      startExperience(text);
-    } else if (!current.company) {
-      current.company = text;
-    } else {
-      current.bullets.push(text);
-    }
-  });
-  saveCurrent();
-  return experiences;
-}
-
-function isStandaloneHttpUrl(text) {
-  try {
-    return ["http:", "https:"].includes(new URL(text).protocol);
-  } catch {
-    return false;
+function applyImportedProfile(rawProfile) {
+  const profile = normalizeProfile(rawProfile);
+  renderProfileForm(profile);
+  invalidateResult();
+  state.profile = profile;
+  const content = [
+    profile.datos_personales.nombre_completo,
+    profile.datos_personales.titular,
+    profile.datos_personales.email,
+    profile.resumen,
+    ...profile.habilidades,
+    ...profile.experiencia.flatMap((item) => [item.puesto, item.empresa, ...item.logros]),
+    ...profile.educacion.flatMap((item) => [item.institucion, item.titulo]),
+    ...profile.certificaciones.map((item) => item.nombre),
+    ...profile.secciones_adicionales.flatMap((item) => [item.titulo, ...item.contenido]),
+  ].some(Boolean);
+  if (!content) {
+    setProfileState("Perfil importado sin contenido profesional. Revisa el archivo.", "is-error");
+    return;
   }
+  setProfileState("Perfil importado. Revisa la información y guárdalo para conservarlo.", "is-ready");
 }
 
-function groupImportedProjects(lines) {
-  const projects = [];
-  let current = null;
-  const startProject = (name) => {
-    current = { name, description: [], highlights: [], tech_stack: [], links: [] };
+const PROFILE_EXTENSIONS = /\.(pdf|docx|txt|md|markdown)$/i;
+
+function contentTypeForFile(file) {
+  const extension = file.name.toLowerCase().split(".").pop();
+  const map = {
+    pdf: "application/pdf",
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    txt: "text/plain",
+    md: "text/markdown",
+    markdown: "text/markdown",
   };
-  const saveCurrent = () => {
-    if (current && (current.name || current.description.length || current.highlights.length)) {
-      current.description = current.description.join("\n") || null;
-      projects.push(current);
-    }
-  };
-
-  lines.forEach((line) => {
-    const text = importedLineText(line);
-    if (!text) return;
-    if (line.is_bullet || /^\s*(?:[-*•▪]\s+|\d+[.)]\s+)/.test(text)) {
-      if (!current) startProject("");
-      current.highlights.push(stripImportedBullet(text));
-      return;
-    }
-    if (!current) {
-      startProject(text);
-    } else if (current.highlights.length) {
-      saveCurrent();
-      startProject(text);
-    } else if (isStandaloneHttpUrl(text)) {
-      const url = new URL(text);
-      current.links.push({ label: url.hostname.replace(/^www\./, ""), url: text });
-    } else {
-      current.description.push(text);
-    }
-  });
-  saveCurrent();
-  return projects;
+  return map[extension] || file.type || "application/octet-stream";
 }
 
-function mapImportedProfile(preview) {
-  const sectionTexts = (section) => (preview[section] || [])
-    .map(importedLineText)
-    .filter(Boolean);
-  const preamble = sectionTexts("preamble");
-  const skills = sectionTexts("skills").flatMap((line) => splitList(stripImportedBullet(line)));
-  const education = sectionTexts("education").map((line) => {
-    const [institution, degree] = splitImportedHeading(line);
-    return { institution, degree: degree || null };
-  });
-  const languages = sectionTexts("languages").map((line) => {
-    const [language, proficiency] = splitImportedHeading(line);
-    return { language, proficiency: proficiency || null };
-  });
-
-  return {
-    headline: preamble.length > 1 ? preamble[1] : null,
-    summary: sectionTexts("summary").join("\n") || null,
-    years_of_experience: 0,
-    primary_industry: null,
-    skills,
-    experiences: groupImportedExperiences(preview.experience || []),
-    education,
-    certifications: sectionTexts("certifications").map((line) => ({
-      name: stripImportedBullet(line),
-    })),
-    projects: groupImportedProjects(preview.projects || []),
-    languages,
-  };
-}
-
-function getProfileSuggestionSections(profile) {
-  if (!profile) return [];
-  const sections = [];
-  if (
-    profile.headline ||
-    profile.summary ||
-    profile.primary_industry ||
-    profile.years_of_experience
-  ) sections.push("summary");
-  if (profile.skills?.length) sections.push("skills");
-  if (profile.experiences?.length) sections.push("experience");
-  if (profile.education?.length) sections.push("education");
-  if (profile.certifications?.length) sections.push("certifications");
-  if (profile.projects?.length) sections.push("projects");
-  if (profile.languages?.length) sections.push("languages");
-  return sections;
-}
-
-function mergeProfileSuggestion(suggestion, fallback) {
-  const profile = { ...fallback };
-  Object.entries(suggestion || {}).forEach(([key, value]) => {
-    if (Array.isArray(value)) {
-      if (value.length) profile[key] = value;
-    } else if (typeof value === "string") {
-      if (value.trim()) profile[key] = value;
-    } else if (typeof value === "number") {
-      if (value > 0) profile[key] = value;
-    }
-  });
-  return profile;
-}
-
-function normalizeImportedLabel(value) {
-  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-}
-
-function extractImportedContact(preview) {
-  const contactValues = {};
-  const contactLabels = {
-    nombre: "full_name",
-    "nombre completo": "full_name",
-    telefono: "phone",
-    celular: "phone",
-    phone: "phone",
-    ubicacion: "location",
-    location: "location",
-    correo: "email",
-    "correo electronico": "email",
-    email: "email",
-    "e mail": "email",
-    linkedin: "linkedin",
-    github: "github",
-    portafolio: "portfolio",
-    "portafolio web": "portfolio",
-    portfolio: "portfolio",
-    website: "portfolio",
-  };
-  const lines = [...(preview.preamble || []), ...(preview.contact || [])]
-    .map(importedLineText)
-    .filter(Boolean);
-  const emailPattern = /\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i;
-  const isContactValue = (text) =>
-    emailPattern.test(text) ||
-    /https?:\/\/\S+/i.test(text) ||
-    /^\+?[\d(][\d\s().-]{6,}$/.test(text);
-
-  lines.forEach((text) => {
-    const separatorIndex = text.indexOf(":");
-    if (separatorIndex < 0) return;
-    const label = normalizeImportedLabel(text.slice(0, separatorIndex));
-    const field = contactLabels[label];
-    const value = text.slice(separatorIndex + 1).trim();
-    if (field && value) contactValues[field] = value;
-  });
-
-  const emailLine = lines.find((line) => emailPattern.test(line));
-  if (!contactValues.email && emailLine) {
-    contactValues.email = emailLine.match(emailPattern)[0];
-  }
-  const nameCandidate = lines.find((line) => {
-    const label = normalizeImportedLabel(line.split(":", 1)[0]);
-    return (
-      !contactLabels[label] &&
-      !isContactValue(line) &&
-      !emailPattern.test(line) &&
-      !/https?:\/\//i.test(line)
-    );
-  });
-  if (!contactValues.full_name && nameCandidate) {
-    contactValues.full_name = nameCandidate;
-  }
-
-  ["linkedin", "github", "portfolio"].forEach((field) => {
-    if (contactValues[field] && !isStandaloneHttpUrl(contactValues[field])) {
-      delete contactValues[field];
-    }
-  });
-  return contactValues;
-}
-
-function fillImportedContact(values) {
-  const fields = {
-    full_name: elements.fullName,
-    email: elements.email,
-    phone: elements.phone,
-    location: elements.location,
-    linkedin: elements.linkedin,
-    portfolio: elements.portfolio,
-    github: elements.github,
-  };
-  Object.entries(fields).forEach(([key, field]) => {
-    if (values[key] && !field.value.trim()) field.value = values[key];
-  });
-}
-
-function hasCurrentProfileContent() {
-  return Boolean(
-    elements.profileHeadline.value.trim() ||
-    elements.profileYears.value.trim() ||
-    elements.profileSummary.value.trim() ||
-    elements.profileIndustry.value.trim() ||
-    elements.profileSkills.value.trim() ||
-    elements.certificationsList.querySelector(".entry-card") ||
-    elements.profileCard.querySelector(".entry-card"),
-  );
-}
-
-async function importDocx(event) {
+async function importCv(event) {
   const fileInput = event.currentTarget;
   const [file] = fileInput.files;
   if (!file) return;
   clearError();
-
-  if (!file.name.toLowerCase().endsWith(".docx")) {
-    setProfileState("Selecciona un documento .docx. Los archivos .doc no son compatibles.", "is-error");
+  if (!PROFILE_EXTENSIONS.test(file.name)) {
+    setProfileState(
+      "Selecciona un archivo .pdf, .docx, .txt o .md. Los archivos .doc antiguos no son compatibles.",
+      "is-error",
+    );
     fileInput.value = "";
     return;
   }
@@ -1475,96 +1524,48 @@ async function importDocx(event) {
   }
   if (
     hasCurrentProfileContent() &&
-    !window.confirm("La importación reemplazará el contenido actual del formulario, pero no guardará cambios hasta que pulses «Guardar perfil». ¿Continuar?")
+    !window.confirm(
+      "La importación reemplazará el contenido actual del formulario, pero no guardará cambios hasta que pulses «Guardar perfil». ¿Continuar?",
+    )
   ) {
     fileInput.value = "";
     return;
   }
-
-  elements.cvImportState.textContent = "Leyendo el documento en el motor local…";
+  elements.cvImportState.textContent = "Extrayendo bloques y preparando el JSON Maestro en el motor local…";
+  elements.cvImportState.className = "profile-state";
   elements.cvDocxFile.disabled = true;
   try {
-    const response = await fetch(`${getApiBaseUrl()}/api/cv/import`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    const response = await fetch(
+      `${getApiBaseUrl()}/api/cv/import?filename=${encodeURIComponent(file.name)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": contentTypeForFile(file) },
+        body: file,
       },
-      body: file,
-    });
+    );
     if (!response.ok) throw new Error(await readError(response));
-    const preview = await response.json();
-    const unclassified = (preview.unclassified || []).map(importedLineText).filter(Boolean);
-    elements.cvImportUnclassified.textContent = unclassified.join("\n");
-    elements.cvImportReview.hidden = unclassified.length === 0;
-    elements.cvImportReview.open = unclassified.length > 0;
-
-    const profileSuggestion = preview.profile_suggestion || null;
-    const detectedSections = [...new Set([
-      ...(preview.detected_sections || []),
-      ...getProfileSuggestionSections(profileSuggestion),
-    ])];
-    const importedContact = extractImportedContact(preview);
-    fillImportedContact(importedContact);
-    const profileSections = detectedSections.filter((section) => section !== "contact");
-    if (!profileSections.length) {
-      if (preview.profile_import_error) {
-        elements.cvImportState.textContent = preview.profile_import_error;
-        elements.cvImportState.className = "profile-state is-error";
-        return;
-      }
-      if (Object.keys(importedContact).length) {
-        elements.cvImportState.textContent =
-          "Datos de contacto sugeridos en los campos de exportación. Revísalos; el perfil no se modificó.";
-        elements.cvImportState.className = "profile-state is-ready";
-        return;
-      }
-      elements.cvImportState.textContent =
-        "No se reconocieron encabezados estándar. No cambiamos el formulario; revisa el texto sin clasificar.";
-      elements.cvImportState.className = "profile-state is-error";
-      return;
-    }
-    const hasExtractedContent = profileSections.some(
-      (section) => Array.isArray(preview[section]) && preview[section].length > 0,
-    ) || getProfileSuggestionSections(profileSuggestion).length > 0;
-    if (!hasExtractedContent) {
-      elements.cvImportState.textContent =
-        "Se encontraron encabezados, pero no contenido para importar. No cambiamos el formulario.";
-      elements.cvImportState.className = "profile-state is-error";
-      return;
-    }
-
-    const labels = {
-      contact: "contacto",
-      summary: "resumen",
-      skills: "habilidades",
-      experience: "experiencia",
-      education: "educación",
-      certifications: "certificaciones",
-      projects: "proyectos",
-      languages: "idiomas",
-    };
-    const fallbackProfile = mapImportedProfile(preview);
-    const importedProfile = mergeProfileSuggestion(profileSuggestion, fallbackProfile);
-    if (hasExtractedContent) applyImportedProfile(importedProfile);
-    const sectionList = detectedSections.map((section) => labels[section] || section).join(", ");
-    if (preview.profile_import_error) {
-      elements.cvImportState.textContent =
-        `Ollama no pudo completar la extracción; se cargó el resultado por reglas. ${preview.profile_import_error} Revisa los campos antes de guardar.`;
-      elements.cvImportState.className = "profile-state is-error";
-    } else if (profileSuggestion) {
-      elements.cvImportState.textContent =
-        `Ollama propuso un perfil. Secciones detectadas: ${sectionList}. Revisa y corrige los campos antes de guardar.`;
-      elements.cvImportState.className = "profile-state is-ready";
-    } else {
-      elements.cvImportState.textContent =
-        `Se detectaron secciones: ${sectionList}. Revisa y corrige los campos antes de guardar.`;
-      elements.cvImportState.className = "profile-state is-ready";
-    }
-    if (unclassified.length) elements.cvImportReview.open = true;
+    const payload = await response.json();
+    const extraction = payload.extraccion || {};
+    const warnings = Array.isArray(extraction.advertencias) ? extraction.advertencias : [];
+    elements.cvImportUnclassified.textContent = warnings.join("\n");
+    elements.cvImportReview.hidden = warnings.length === 0;
+    elements.cvImportReview.open = warnings.length > 0;
+    applyImportedProfile(payload.master_cv);
+    const sectionList = [
+      payload.master_cv?.experiencia?.length ? "experiencia" : null,
+      payload.master_cv?.educacion?.length ? "educación" : null,
+      payload.master_cv?.habilidades?.length ? "habilidades" : null,
+      payload.master_cv?.idiomas?.length ? "idiomas" : null,
+      payload.master_cv?.certificaciones?.length ? "certificaciones" : null,
+      payload.master_cv?.secciones_adicionales?.length ? "secciones adicionales" : null,
+    ].filter(Boolean);
+    elements.cvImportState.textContent =
+      `CV importado (${extraction.formato || "archivo"}). Secciones detectadas: ${sectionList.join(", ") || "datos personales"}. Revisa y corrige antes de guardar.`;
+    elements.cvImportState.className = "profile-state is-ready";
   } catch (error) {
-    elements.cvImportState.textContent = "No se pudo importar el documento DOCX.";
+    elements.cvImportState.textContent = "No se pudo importar el CV.";
     elements.cvImportState.className = "profile-state is-error";
-    showError(error instanceof Error ? error.message : "No se pudo importar el documento DOCX.");
+    showError(error instanceof Error ? error.message : "No se pudo importar el CV.");
   } finally {
     elements.cvDocxFile.disabled = false;
     fileInput.value = "";
@@ -1576,9 +1577,9 @@ async function importJobDocx(event) {
   const [file] = fileInput.files;
   if (!file) return;
   clearError();
-
-  if (!file.name.toLowerCase().endsWith(".docx")) {
-    elements.jobImportState.textContent = "Selecciona un documento .docx. Los archivos .doc no son compatibles.";
+  if (!PROFILE_EXTENSIONS.test(file.name)) {
+    elements.jobImportState.textContent =
+      "Selecciona un archivo .pdf, .docx, .txt o .md. Los archivos .doc antiguos no son compatibles.";
     elements.jobImportState.className = "profile-state is-error";
     fileInput.value = "";
     return;
@@ -1590,23 +1591,25 @@ async function importJobDocx(event) {
     return;
   }
   if (
-    (elements.jobTitle.value.trim() || elements.companyName.value.trim() || elements.jobDescription.value.trim()) &&
+    (elements.jobTitle.value.trim() ||
+      elements.companyName.value.trim() ||
+      elements.jobDescription.value.trim()) &&
     !window.confirm("La importación reemplazará los datos actuales de la vacante. ¿Continuar?")
   ) {
     fileInput.value = "";
     return;
   }
-
   elements.jobImportState.textContent = "Leyendo la vacante en el motor local…";
   elements.jobDocxFile.disabled = true;
   try {
-    const response = await fetch(`${getApiBaseUrl()}/api/job/import`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    const response = await fetch(
+      `${getApiBaseUrl()}/api/job/import?filename=${encodeURIComponent(file.name)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": contentTypeForFile(file) },
+        body: file,
       },
-      body: file,
-    });
+    );
     if (!response.ok) throw new Error(await readError(response));
     const preview = await response.json();
     if (preview.raw_description.length > Number(elements.jobDescription.maxLength)) {
@@ -1614,7 +1617,6 @@ async function importJobDocx(event) {
         "La vacante supera el límite de 30 000 caracteres de la interfaz. No se modificaron los campos.",
       );
     }
-
     elements.jobTitle.value = preview.job_title || "";
     elements.companyName.value = preview.company_name || "";
     elements.jobDescription.value = preview.raw_description;
@@ -1622,52 +1624,49 @@ async function importJobDocx(event) {
     elements.descriptionCount.textContent =
       `${elements.jobDescription.value.length.toLocaleString("es-MX")} / 30 000`;
     invalidateResult();
-
     elements.jobImportState.textContent = preview.job_title
       ? "Vacante importada. Revisa el puesto y el texto completo antes de analizar."
       : "Texto importado; no se detectó el título del puesto. Complétalo y revisa la descripción.";
     elements.jobImportState.className = "profile-state is-ready";
   } catch (error) {
-    elements.jobImportState.textContent = "No se pudo importar la vacante DOCX.";
+    elements.jobImportState.textContent = "No se pudo importar la vacante.";
     elements.jobImportState.className = "profile-state is-error";
-    showError(error instanceof Error ? error.message : "No se pudo importar la vacante DOCX.");
+    showError(error instanceof Error ? error.message : "No se pudo importar la vacante.");
   } finally {
     elements.jobDocxFile.disabled = false;
     fileInput.value = "";
   }
 }
 
-function applyImportedProfile(profile) {
-  renderProfileForm(profile);
-  invalidateResult();
-  const profileContent = [
-    profile.headline,
-    profile.summary,
-    profile.primary_industry,
-    ...(profile.skills || []),
-    ...(profile.experiences || []).map((item) => `${item.role || ""} ${item.company || ""} ${(item.bullets || []).join(" ")}`),
-    ...(profile.education || []).map((item) => `${item.institution || ""} ${item.degree || ""}`),
-    ...(profile.certifications || []).map((item) => item.name || ""),
-    ...(profile.projects || []).map((item) => `${item.name || ""} ${item.description || ""}`),
-    ...(profile.languages || []).map((item) => `${item.language || ""} ${item.proficiency || ""}`),
-  ].some((value) => Boolean(value));
-  if (!profileContent) {
-    setProfileState("Perfil importado. Añade información antes de analizar.", "is-error");
-    return;
-  }
-  setProfileState("Perfil importado. Revisa la información y guárdalo para conservarlo.", "is-ready");
+function hasCurrentProfileContent() {
+  return Boolean(
+    elements.profileHeadline.value.trim() ||
+      elements.profileSummary.value.trim() ||
+      elements.profileSkills.value.trim() ||
+      elements.fullName.value.trim() ||
+      elements.email.value.trim() ||
+      elements.profileCard.querySelector(".entry-card"),
+  );
 }
 
 async function initializeLocalData() {
   try {
-    const savedProfile = await readRecord("profiles", PROFILE_KEY);
-    if (savedProfile?.profile) {
-      renderProfileForm(savedProfile.profile);
-      state.profile = savedProfile.profile;
-      setProfileState("Perfil guardado cargado desde este navegador.", "is-ready");
-    } else {
-      updateEmptyEntryState();
+    renderUserSelector();
+    const legacy = await readRecord("profiles", LEGACY_PROFILE_KEY);
+    if (legacy?.profile) {
+      const key = profileKey(activeUserId);
+      const existing = await readRecord("profiles", key);
+      if (!existing) {
+        const converted = normalizeProfile(legacy.profile);
+        await writeRecord("profiles", {
+          id: key,
+          userId: activeUserId,
+          profile: converted,
+          updatedAt: legacy.updatedAt || Date.now(),
+        });
+      }
     }
+    await loadActiveUserProfile();
     await refreshHistory();
   } catch (error) {
     setProfileState("No se pudo abrir el almacenamiento local.", "is-error");
@@ -1675,7 +1674,56 @@ async function initializeLocalData() {
   }
 }
 
+async function switchProfileUser(nextUserId) {
+  if (nextUserId === activeUserId) return;
+  if (
+    hasCurrentProfileContent() &&
+    !window.confirm(
+      "Cambiar de perfil descartará los cambios no guardados del perfil actual. ¿Continuar?",
+    )
+  ) {
+    elements.profileUserSelect.value = activeUserId;
+    return;
+  }
+  activeUserId = nextUserId;
+  localStorage.setItem(ACTIVE_USER_KEY, activeUserId);
+  clearError();
+  invalidateResult();
+  await loadActiveUserProfile();
+  await refreshHistory();
+}
+
+async function addProfileUser() {
+  const currentName = users.find((user) => user.id === activeUserId)?.name || "";
+  const rawName = window.prompt(
+    "Nombre del nuevo perfil local:",
+    `Perfil ${users.length + 1}`,
+  );
+  if (rawName === null) return;
+  const name = rawName.trim();
+  if (!name) {
+    showError("El nombre del perfil no puede estar vacío.");
+    return;
+  }
+  if (hasCurrentProfileContent() && !window.confirm(
+    `Crear «${name}» descartará los cambios no guardados del perfil actual${currentName ? ` (${currentName})` : ""}. ¿Continuar?`,
+  )) {
+    return;
+  }
+  const user = { id: createId(), name };
+  users.push(user);
+  persistUsers();
+  activeUserId = user.id;
+  localStorage.setItem(ACTIVE_USER_KEY, activeUserId);
+  renderUserSelector();
+  invalidateResult();
+  clearError();
+  await loadActiveUserProfile();
+  await refreshHistory();
+}
+
 Object.entries(entryDefinitions).forEach(([kind, definition]) => {
+  if (!definition.addButton) return;
   definition.addButton.addEventListener("click", () => {
     definition.list.append(createEntryCard(kind));
     updateEmptyEntryState();
@@ -1694,18 +1742,18 @@ Object.entries(entryDefinitions).forEach(([kind, definition]) => {
 
 elements.profileCard.addEventListener("input", (event) => {
   if (event.target === elements.profileJson) return;
-  if (event.target.type === "date") event.target.dataset.dateTouched = "true";
   setProfileState("Tienes cambios sin guardar.", "");
   invalidateResult();
 });
-elements.profileCard.addEventListener("change", (event) => {
-  if (event.target.matches('[data-profile-field="is_current"]')) {
-    const card = event.target.closest(".entry-card");
-    const endDate = card.querySelector('[data-profile-field="end_date"]');
-    endDate.disabled = event.target.checked;
-    if (event.target.checked) endDate.value = "";
-  }
-});
+
+[elements.fullName, elements.email, elements.phone, elements.location, elements.linkedin, elements.portfolio, elements.github].forEach(
+  (input) => {
+    input.addEventListener("input", () => {
+      setProfileState("Tienes cambios sin guardar.", "");
+      syncContactIntoAdapted();
+    });
+  },
+);
 
 elements.saveProfileButton.addEventListener("click", saveProfile);
 elements.clearProfileButton.addEventListener("click", clearSavedProfile);
@@ -1722,14 +1770,20 @@ elements.downloadProfileJsonButton.addEventListener("click", () => {
   clearError();
   try {
     const profile = buildProfile();
-    const jsonFile = new Blob([JSON.stringify(profile, null, 2)], { type: "application/json" });
-    triggerDownload(jsonFile, "master_profile.json");
+    const jsonFile = new Blob([JSON.stringify(profile, null, 2)], {
+      type: "application/json",
+    });
+    triggerDownload(jsonFile, "master_cv.json");
   } catch (error) {
     showError(error instanceof Error ? error.message : "No se pudo exportar el perfil.");
   }
 });
-elements.cvDocxFile.addEventListener("change", importDocx);
+elements.cvDocxFile.addEventListener("change", importCv);
 elements.jobDocxFile.addEventListener("change", importJobDocx);
+elements.profileUserSelect.addEventListener("change", (event) => {
+  switchProfileUser(event.currentTarget.value);
+});
+elements.addProfileUser.addEventListener("click", addProfileUser);
 elements.profileFile.addEventListener("change", async (event) => {
   const [file] = event.currentTarget.files;
   if (!file) return;
@@ -1747,18 +1801,18 @@ elements.analysisForm.addEventListener("submit", (event) => {
   event.preventDefault();
   analyzeJob();
 });
-[
-  elements.jobTitle,
-  elements.companyName,
-  elements.jobDescription,
-  elements.requiredSkills,
-].forEach((input) => input.addEventListener("input", invalidateResult));
+[elements.jobTitle, elements.companyName, elements.jobDescription, elements.requiredSkills].forEach(
+  (input) => input.addEventListener("input", invalidateResult),
+);
 elements.jobDescription.addEventListener("input", () => {
   elements.descriptionCount.textContent =
     `${elements.jobDescription.value.length.toLocaleString("es-MX")} / 30 000`;
 });
 elements.summaryText.addEventListener("input", () => {
-  if (state.result) state.result.content.summary = elements.summaryText.value;
+  if (state.result) {
+    state.result.cv_adaptado.resumen = elements.summaryText.value || null;
+    renderAdaptedJson();
+  }
 });
 elements.exportButton.addEventListener("click", exportCv);
 elements.checkApiButton.addEventListener("click", checkApiConnection);

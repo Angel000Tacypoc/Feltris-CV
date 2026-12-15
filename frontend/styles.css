@@ -682,6 +682,7 @@ input[type="text"],
 input[type="email"],
 input[type="tel"],
 input[type="url"],
+select,
 textarea {
   width: 100%;
   min-width: 0;
@@ -696,7 +697,8 @@ textarea {
 input[type="text"],
 input[type="email"],
 input[type="tel"],
-input[type="url"] {
+input[type="url"],
+select {
   min-height: 41px;
   font-size: 11px;
 }
@@ -706,6 +708,11 @@ textarea {
   resize: vertical;
   font-size: 11px;
   line-height: 1.55;
+}
+
+.adapted-json-details textarea {
+  min-height: 220px;
+  margin-top: 8px;
 }
 
 .keyword-field textarea {
@@ -719,11 +726,13 @@ textarea::placeholder {
 }
 
 input:hover,
+select:hover,
 textarea:hover {
   border-color: #9cabc0;
 }
 
 input:focus,
+select:focus,
 textarea:focus {
   border-color: var(--accent);
   outline: none;
@@ -1590,7 +1599,7 @@ textarea:focus {
 
 .achievement-item {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) auto;
+  grid-template-columns: 32px minmax(0, 1fr);
   align-items: start;
   gap: 12px;
   padding: 13px 14px;
